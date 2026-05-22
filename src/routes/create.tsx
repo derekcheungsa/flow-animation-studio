@@ -7,6 +7,7 @@ import { SiteHeader } from "@/components/SiteHeader";
 import { FlowchartCanvas } from "@/components/FlowchartCanvas";
 import { FlowchartChat } from "@/components/FlowchartChat";
 import { FlowchartExport } from "@/components/FlowchartExport";
+import { DiagramUploader } from "@/components/DiagramUploader";
 import { SAMPLE_CHART, getTemplate } from "@/lib/flowchart/templates";
 import type { Flowchart } from "@/lib/flowchart/types";
 import { generateFlowchart } from "@/lib/flowchart/ai.functions";
