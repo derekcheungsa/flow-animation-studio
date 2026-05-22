@@ -135,7 +135,14 @@ function CreatePage() {
         </div>
 
         {/* Chat sidebar */}
-        <div className="lg:w-[380px] shrink-0">
+        <div className="lg:w-[380px] shrink-0 flex flex-col gap-3">
+          <DiagramUploader
+            onExtracted={(c) => {
+              setChart(c);
+              setAnimKey((k) => k + 1);
+              if (c.title) setName(c.title);
+            }}
+          />
           <FlowchartChat
             onSubmit={runGenerate}
             loading={loading}
