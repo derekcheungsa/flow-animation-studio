@@ -1,0 +1,147 @@
+import { createFileRoute, Link, useNavigate, useSearch } from "@tanstack/react-router";
+import { useEffect, useState } from "react";
+import { z } from "zod";
+import { toast } from "sonner";
+import { useServerFn } from "@tanstack/react-start";
+import { SiteHeader } from "@/components/SiteHeader";
+import { FlowchartCanvas } from "@/components/FlowchartCanvas";
+import { FlowchartChat } from "@/components/FlowchartChat";
+import { FlowchartExport } from "@/components/FlowchartExport";
+import { SAMPLE_CHART, getTemplate } from "@/lib/flowchart/templates";
+import type { Flowchart } from "@/lib/flowchart/types";
+import { generateFlowchart } from "@/lib/flowchart/ai.functions";
+import { saveProject } from "@/lib/flowchart/projects.functions";
+import { supabase } from "@/integrations/supabase/client";
+
+const searchSchema = z.object({
+  prompt: z.string().optional(),
+  template: z.string().optional(),
+  id: z.string().uuid().optional(),
+});
+
+export const Route = createFileRoute("/create")({
+  validateSearch: searchSchema,
+  component: CreatePage,
+  head: () => ({ meta: [{ title: "Create — Kinetic" }] }),
+});
+
+function CreatePage() {
+  const search = useSearch({ from: "/create" });
+  const navigate = useNavigate();
+  const generate = useServerFn(generateFlowchart);
+  const save = useServerFn(saveProject);
+
+  const [chart, setChart] = useState<Flowchart | null>(null);
+  const [animKey, setAnimKey] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const [name, setName] = useState("Untitled flowchart");
+  const [projectId, setProjectId] = useState<string | undefined>(search.id);
+  const [authed, setAuthed] = useState(false);
+
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data }) => setAuthed(!!data.session));
+    const { data: sub } = supabase.auth.onAuthStateChange((_e, s) => setAuthed(!!s));
+    return () => sub.subscription.unsubscribe();
+  }, []);
+
+  // Load template if provided
+  useEffect(() => {
+    if (search.template) {
+      const tpl = getTemplate(search.template);
+      if (tpl) {
+        setChart(tpl.chart);
+        setName(tpl.name);
+        setAnimKey((k) => k + 1);
+      }
+    }
+  }, [search.template]);
+
+  // Load saved project
+  useEffect(() => {
+    if (!search.id || !authed) return;
+    supabase.from("projects").select("name, chart_json").eq("id", search.id).single().then(({ data, error }) => {
+      if (error) { toast.error("Couldn't load project"); return; }
+      setName(data.name);
+      setChart(data.chart_json as unknown as Flowchart);
+      setAnimKey((k) => k + 1);
+      setProjectId(search.id);
+    });
+  }, [search.id, authed]);
+
+  // Initial prompt from landing
+  useEffect(() => {
+    if (search.prompt && !chart) {
+      runGenerate(search.prompt);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function runGenerate(prompt: string) {
+    if (!prompt.trim()) return;
+    setLoading(true);
+    try {
+      const res = await generate({ data: { prompt, currentChart: chart } });
+      if (!res.ok) { toast.error(res.error); return; }
+      setChart(res.chart);
+      setAnimKey((k) => k + 1);
+      if (!chart && res.chart.title) setName(res.chart.title);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleSave() {
+    if (!authed) { toast.info("Sign in to save your flowchart."); navigate({ to: "/login", search: { redirect: "/create" } }); return; }
+    if (!chart) return;
+    try {
+      const res = await save({ data: { id: projectId, name, chart } });
+      setProjectId(res.id);
+      toast.success("Saved");
+    } catch (e) {
+      toast.error((e as Error).message);
+    }
+  }
+
+  return (
+    <div className="min-h-screen bg-background flex flex-col">
+      <SiteHeader />
+      <div className="flex-1 flex flex-col lg:flex-row max-w-[1600px] w-full mx-auto p-4 gap-4">
+        {/* Main preview */}
+        <div className="flex-1 flex flex-col gap-3 min-w-0">
+          <div className="flex items-center gap-2">
+            <input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              className="flex-1 bg-transparent text-base font-semibold tracking-tight outline-none px-2 py-1 rounded hover:bg-accent focus:bg-accent"
+            />
+            <button onClick={handleSave} disabled={!chart} className="text-sm px-3 py-1.5 rounded-md border border-border hover:bg-accent disabled:opacity-50">
+              Save
+            </button>
+            <FlowchartExport chart={chart} fileName={name} />
+          </div>
+          <div className="flex-1 bg-zinc-50 ring-1 ring-black/5 rounded-2xl p-6 min-h-[400px] flex items-center justify-center">
+            {chart ? (
+              <FlowchartCanvas chart={chart} loop className="w-full h-full" showControls animationKey={animKey} />
+            ) : (
+              <div className="text-center text-muted-foreground">
+                <p className="text-sm mb-2">Describe your flowchart on the right →</p>
+                <button onClick={() => { setChart(SAMPLE_CHART); setAnimKey((k) => k + 1); }} className="text-xs underline">
+                  Or load a sample
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Chat sidebar */}
+        <div className="lg:w-[380px] shrink-0">
+          <FlowchartChat
+            onSubmit={runGenerate}
+            loading={loading}
+            hasChart={!!chart}
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
