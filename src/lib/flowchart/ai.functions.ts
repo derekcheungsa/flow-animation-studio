@@ -1,0 +1,143 @@
+import { createServerFn } from "@tanstack/react-start";
+import { z } from "zod";
+import type { Flowchart } from "./types";
+
+const NodeSchema = z.object({
+  id: z.string(),
+  label: z.string(),
+  kind: z.string().optional(),
+  shape: z.enum(["rect", "diamond", "pill", "circle"]).optional(),
+});
+
+const EdgeSchema = z.object({
+  id: z.string(),
+  from: z.string(),
+  to: z.string(),
+  label: z.string().optional(),
+});
+
+const ChartSchema = z.object({
+  title: z.string().optional(),
+  layout: z.enum(["TB", "LR"]),
+  nodes: z.array(NodeSchema).min(2).max(20),
+  edges: z.array(EdgeSchema).min(1).max(30),
+});
+
+const SYSTEM = `You design clean animated flowcharts. Output a JSON flowchart matching the provided tool schema.
+
+Guidelines:
+- Use 4-10 nodes typically. Each node has a short label (1-4 words).
+- Optional "kind" is a 1-2 word category tag shown above the label (e.g. "TRIGGER", "ACTION", "DECISION", "STAGE 01"). Use UPPERCASE-friendly short tags. Only set kind when it adds clarity.
+- Use shape "diamond" for decision/branch nodes; otherwise omit (default rectangle).
+- "layout" is "LR" (left-to-right) for sequential/horizontal flows, "TB" (top-to-bottom) for hierarchies/trees.
+- Every edge connects existing node ids. Use edge labels like "yes"/"no" on decision branches.
+- IDs are short lowercase tokens (a, b, c, n1...). Edge ids unique.
+- Do not include any prose; only call the tool.`;
+
+const TOOLS = [
+  {
+    type: "function",
+    function: {
+      name: "emit_flowchart",
+      description: "Emit the flowchart JSON.",
+      parameters: {
+        type: "object",
+        properties: {
+          title: { type: "string" },
+          layout: { type: "string", enum: ["TB", "LR"] },
+          nodes: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                id: { type: "string" },
+                label: { type: "string" },
+                kind: { type: "string" },
+                shape: { type: "string", enum: ["rect", "diamond", "pill", "circle"] },
+              },
+              required: ["id", "label"],
+              additionalProperties: false,
+            },
+          },
+          edges: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                id: { type: "string" },
+                from: { type: "string" },
+                to: { type: "string" },
+                label: { type: "string" },
+              },
+              required: ["id", "from", "to"],
+              additionalProperties: false,
+            },
+          },
+        },
+        required: ["layout", "nodes", "edges"],
+        additionalProperties: false,
+      },
+    },
+  },
+];
+
+export const generateFlowchart = createServerFn({ method: "POST" })
+  .inputValidator((input: { prompt: string; currentChart?: Flowchart | null }) => input)
+  .handler(async ({ data }) => {
+    const apiKey = process.env.LOVABLE_API_KEY;
+    if (!apiKey) {
+      return { ok: false as const, error: "AI is not configured." };
+    }
+
+    const userMsg = data.currentChart
+      ? `Current flowchart JSON:\n${JSON.stringify(data.currentChart)}\n\nUpdate it per this instruction:\n${data.prompt}`
+      : `Create a flowchart for:\n${data.prompt}`;
+
+    try {
+      const res = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          model: "google/gemini-3-flash-preview",
+          messages: [
+            { role: "system", content: SYSTEM },
+            { role: "user", content: userMsg },
+          ],
+          tools: TOOLS,
+          tool_choice: { type: "function", function: { name: "emit_flowchart" } },
+        }),
+      });
+
+      if (res.status === 429) return { ok: false as const, error: "Rate limit hit — try again in a moment." };
+      if (res.status === 402) return { ok: false as const, error: "AI credits exhausted. Add credits in Settings → Workspace → Usage." };
+      if (!res.ok) {
+        const text = await res.text();
+        console.error("AI gateway error", res.status, text);
+        return { ok: false as const, error: "Generation failed. Try again." };
+      }
+
+      const body = await res.json();
+      const call = body?.choices?.[0]?.message?.tool_calls?.[0];
+      const argsStr = call?.function?.arguments;
+      if (!argsStr) return { ok: false as const, error: "AI returned no result." };
+      const parsed = ChartSchema.safeParse(JSON.parse(argsStr));
+      if (!parsed.success) {
+        console.error("Invalid AI chart", parsed.error);
+        return { ok: false as const, error: "AI output was invalid. Try rephrasing." };
+      }
+      // Validate edge ids reference nodes
+      const ids = new Set(parsed.data.nodes.map((n) => n.id));
+      for (const e of parsed.data.edges) {
+        if (!ids.has(e.from) || !ids.has(e.to)) {
+          return { ok: false as const, error: "AI produced a broken edge. Try again." };
+        }
+      }
+      return { ok: true as const, chart: parsed.data as Flowchart };
+    } catch (err) {
+      console.error("generateFlowchart error", err);
+      return { ok: false as const, error: "Network error. Try again." };
+    }
+  });
