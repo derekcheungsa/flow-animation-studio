@@ -7,6 +7,7 @@ import { SiteHeader } from "@/components/SiteHeader";
 import { FlowchartCanvas } from "@/components/FlowchartCanvas";
 import { FlowchartChat } from "@/components/FlowchartChat";
 import { FlowchartExport } from "@/components/FlowchartExport";
+import { DiagramUploader } from "@/components/DiagramUploader";
 import { SAMPLE_CHART, getTemplate } from "@/lib/flowchart/templates";
 import type { Flowchart } from "@/lib/flowchart/types";
 import { generateFlowchart } from "@/lib/flowchart/ai.functions";
@@ -134,7 +135,14 @@ function CreatePage() {
         </div>
 
         {/* Chat sidebar */}
-        <div className="lg:w-[380px] shrink-0">
+        <div className="lg:w-[380px] shrink-0 flex flex-col gap-3">
+          <DiagramUploader
+            onExtracted={(c) => {
+              setChart(c);
+              setAnimKey((k) => k + 1);
+              if (c.title) setName(c.title);
+            }}
+          />
           <FlowchartChat
             onSubmit={runGenerate}
             loading={loading}

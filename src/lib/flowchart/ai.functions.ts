@@ -141,3 +141,83 @@ export const generateFlowchart = createServerFn({ method: "POST" })
       return { ok: false as const, error: "Network error. Try again." };
     }
   });
+
+const VISION_SYSTEM = `You are a vision model that converts an image of a diagram or flowchart into clean structured JSON via the emit_flowchart tool.
+
+Rules:
+- Identify every distinct shape (box, rounded box, diamond, circle, oval) and treat each as a node.
+- Read the text inside each shape and use it as the node label. Keep labels short (1-5 words). If text is unreadable, use a sensible placeholder like "Step 3".
+- Use shape "diamond" for decision/branch shapes; otherwise omit shape.
+- Identify every arrow/line between shapes and emit it as an edge from source to target. Preserve direction. Include the arrow's text label (e.g. "yes", "no") when present.
+- Infer "layout": "LR" if arrows flow predominantly horizontally, "TB" if vertically.
+- Give nodes short lowercase ids (n1, n2, ...) and edges unique ids (e1, e2, ...).
+- If the diagram has a clear title, set "title".
+- Output ONLY by calling emit_flowchart. No prose.`;
+
+export const extractFlowchartFromImage = createServerFn({ method: "POST" })
+  .inputValidator((input: { imageDataUrl: string }) => {
+    if (!input?.imageDataUrl?.startsWith("data:image/")) {
+      throw new Error("imageDataUrl must be a data URL of an image");
+    }
+    if (input.imageDataUrl.length > 8_000_000) {
+      throw new Error("Image too large (max ~5MB)");
+    }
+    return input;
+  })
+  .handler(async ({ data }) => {
+    const apiKey = process.env.LOVABLE_API_KEY;
+    if (!apiKey) return { ok: false as const, error: "AI is not configured." };
+
+    try {
+      const res = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          model: "google/gemini-2.5-pro",
+          messages: [
+            { role: "system", content: VISION_SYSTEM },
+            {
+              role: "user",
+              content: [
+                { type: "text", text: "Extract the flowchart from this image." },
+                { type: "image_url", image_url: { url: data.imageDataUrl } },
+              ],
+            },
+          ],
+          tools: TOOLS,
+          tool_choice: { type: "function", function: { name: "emit_flowchart" } },
+        }),
+      });
+
+      if (res.status === 429) return { ok: false as const, error: "Rate limit hit — try again in a moment." };
+      if (res.status === 402) return { ok: false as const, error: "AI credits exhausted. Add credits in Settings → Workspace → Usage." };
+      if (!res.ok) {
+        const text = await res.text();
+        console.error("AI vision error", res.status, text);
+        return { ok: false as const, error: "Couldn't read that diagram. Try a clearer image." };
+      }
+
+      const body = await res.json();
+      const call = body?.choices?.[0]?.message?.tool_calls?.[0];
+      const argsStr = call?.function?.arguments;
+      if (!argsStr) return { ok: false as const, error: "AI couldn't find a diagram in that image." };
+      const parsed = ChartSchema.safeParse(JSON.parse(argsStr));
+      if (!parsed.success) {
+        console.error("Invalid vision chart", parsed.error);
+        return { ok: false as const, error: "Extracted diagram was invalid. Try another image." };
+      }
+      const ids = new Set(parsed.data.nodes.map((n) => n.id));
+      for (const e of parsed.data.edges) {
+        if (!ids.has(e.from) || !ids.has(e.to)) {
+          return { ok: false as const, error: "Extracted diagram had broken connections. Try again." };
+        }
+      }
+      return { ok: true as const, chart: parsed.data as Flowchart };
+    } catch (err) {
+      console.error("extractFlowchartFromImage error", err);
+      return { ok: false as const, error: "Network error. Try again." };
+    }
+  });
