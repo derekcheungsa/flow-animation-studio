@@ -209,6 +209,8 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
   const [arrowDashed, setArrowDashed] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const imageElRef = useRef<HTMLImageElement | null>(null);
   const imageLoadRef = useRef<Promise<HTMLImageElement> | null>(null);
 
