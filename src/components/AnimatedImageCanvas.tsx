@@ -397,19 +397,24 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
       requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
     });
 
+  // Keep current timeline reachable from export closures so a new upload
+  // (which rebuilds the timeline) doesn't leave the export stuck on a stale
+  // duration captured at handle-creation time.
+  const timelineRef = useRef(timeline);
+  timelineRef.current = timeline;
+
   const renderFrameToCanvas = async (
     ctx: CanvasRenderingContext2D,
     options: { width: number; height: number; seconds?: number; backgroundFill?: string }
   ) => {
-    // Render export by serializing the live SVG to an image and drawing it on
-    // the canvas. Guarantees the export is pixel-identical to the preview.
     await imageLoadRef.current;
     const svg = svgRef.current;
     if (!svg) throw new Error("SVG not ready");
 
+    const dur = timelineRef.current.duration;
     if (typeof options.seconds === "number") {
-      const target = Math.max(0, Math.min(timeline.duration, options.seconds));
-      flushSync(() => setT(target / Math.max(timeline.duration, 0.0001)));
+      const target = Math.max(0, Math.min(dur, options.seconds));
+      flushSync(() => setT(target / Math.max(dur, 0.0001)));
       await waitForSvgCommit();
     }
 
