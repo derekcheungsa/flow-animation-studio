@@ -181,6 +181,7 @@ function CreatePage() {
                 animationKey={animKey}
                 speed={animSpeed}
                 onSpeedChange={setAnimSpeed}
+                scriptTimeline={scriptTimeline}
               />
             ) : chart ? (
               <FlowchartCanvas chart={chart} loop className="w-full h-full" showControls animationKey={animKey} />
@@ -203,6 +204,33 @@ function CreatePage() {
               setChart(null);
               setAnimKey((k) => k + 1);
               setName(r.diagram.title ?? "Imported diagram");
+              setScriptTimeline(null);
+              setAlignedScript("");
+            }}
+          />
+          <ScriptPanel
+            script={script}
+            onScriptChange={setScript}
+            wpm={wpm}
+            onWpmChange={setWpm}
+            loading={aligning}
+            hasTimeline={!!scriptTimeline}
+            stale={!!scriptTimeline && script !== alignedScript}
+            disabled={!imageResult}
+            onClear={() => { setScriptTimeline(null); setAlignedScript(""); setAnimKey((k) => k + 1); }}
+            onAlign={async () => {
+              if (!imageResult || !script.trim()) return;
+              setAligning(true);
+              try {
+                const res = await alignScript({ data: { script, diagram: imageResult.diagram, wpm } });
+                if (!res.ok) { toast.error(res.error); return; }
+                setScriptTimeline(res.timeline);
+                setAlignedScript(script);
+                setAnimKey((k) => k + 1);
+                toast.success(`Aligned ${res.timeline.segments.length} segments`);
+              } finally {
+                setAligning(false);
+              }
             }}
           />
           <FlowchartChat
@@ -211,6 +239,7 @@ function CreatePage() {
             hasChart={!!chart || !!imageResult}
           />
         </div>
+
       </div>
     </div>
   );
