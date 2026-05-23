@@ -604,8 +604,35 @@ export const alignScriptToDiagram = createServerFn({ method: "POST" })
 
       const nodeIds = new Set(data.diagram.nodes.map((n) => n.id));
       const edgeIds = new Set(data.diagram.edges.map((e) => e.id));
+      const nodeById = new Map(data.diagram.nodes.map((n) => [n.id, n]));
+      const edgeById = new Map(data.diagram.edges.map((e) => [e.id, e]));
       const byIndex = new Map<number, { kind: "node" | "edge"; id: string }[]>();
       for (const m of parsed.data.mappings) byIndex.set(m.index, m.reveal);
+
+      const STOPWORDS = new Set([
+        "the","a","an","and","or","of","to","in","on","at","for","with","by","is","are","was","were","be","been","being",
+        "this","that","these","those","it","its","as","from","into","then","than","so","but","if","not","no","yes",
+        "we","you","i","they","he","she","our","your","their","my","his","her",
+        "do","does","did","done","can","could","will","would","should","may","might","must","have","has","had",
+        "node","step","process","start","end","box","arrow","edge","flow","diagram","next","previous","first","last","new","old",
+      ]);
+      function tokens(s: string | undefined | null): string[] {
+        if (!s) return [];
+        return s
+          .toLowerCase()
+          .replace(/[^a-z0-9\s]/g, " ")
+          .split(/\s+/)
+          .filter((w) => w.length >= 3 && !STOPWORDS.has(w));
+      }
+      function sentenceHasOverlap(sentence: string, labels: (string | undefined)[]): boolean {
+        const sTokens = new Set(tokens(sentence));
+        if (!sTokens.size) return false;
+        for (const lab of labels) {
+          const lTokens = tokens(lab);
+          if (lTokens.some((t) => sTokens.has(t))) return true;
+        }
+        return false;
+      }
 
       const seen = new Set<string>();
       const msPerWord = 60_000 / wpm;
@@ -618,6 +645,21 @@ export const alignScriptToDiagram = createServerFn({ method: "POST" })
           if (seen.has(key)) return false;
           if (r.kind === "node" && !nodeIds.has(r.id)) return false;
           if (r.kind === "edge" && !edgeIds.has(r.id)) return false;
+          // Token-overlap sanity check: drop reveals that don't reference
+          // the label in this sentence (prevents wrong-sentence highlights).
+          let labels: (string | undefined)[] = [];
+          if (r.kind === "node") {
+            labels = [nodeById.get(r.id)?.label];
+          } else {
+            const e = edgeById.get(r.id);
+            if (e) {
+              labels = [
+                nodeById.get(e.from)?.label,
+                nodeById.get(e.to)?.label,
+              ];
+            }
+          }
+          if (!sentenceHasOverlap(text, labels)) return false;
           seen.add(key);
           return true;
         });
