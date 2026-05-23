@@ -124,6 +124,10 @@ export function ImageDiagramExport({ canvasRef, fileName, disabled, audioBlob, a
       const totalFrames = Math.max(1, Math.ceil(totalSeconds * fps));
 
       const useWebCodecs = await canWebCodecsH264(outW, outH, fps);
+      console.log("[export] path:", useWebCodecs ? "WebCodecs MP4" : "WebM fallback", "audioBlob:", !!audioBlob, "audioDuration:", audioDuration);
+      toast.message(`Exporting via ${useWebCodecs ? "MP4 (WebCodecs)" : "WebM fallback"}${audioBlob ? " + audio" : ""}`);
+
+
 
       const renderFrame = async (f: number) => {
         const seconds = Math.min(visualDuration, f / fps);
