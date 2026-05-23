@@ -425,6 +425,53 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
           opacity={Math.min(1, t * 6) * bgOpacity}
         />
 
+        {activeSegment && (
+          <g filter={`url(#glow-${animationKey ?? "x"})`} className={`kc-highlight-${animationKey ?? "x"}`} pointerEvents="none">
+            {activeSegment.reveal.map((r, i) => {
+              if (r.kind === "node") {
+                const n = diagram.nodes.find((nn) => nn.id === r.id);
+                if (!n) return null;
+                const win = timeline.nodeWindows.get(n.id);
+                if (!win || windowProgress(seconds, win.start, win.end) < 1) return null;
+                const x = n.bbox.x * vbW;
+                const y = n.bbox.y * vbH;
+                const w = n.bbox.w * vbW;
+                const h = n.bbox.h * vbH;
+                const pad = Math.max(4, Math.min(w, h) * 0.06);
+                return (
+                  <rect
+                    key={`hl-${i}`}
+                    x={x - pad}
+                    y={y - pad}
+                    width={w + pad * 2}
+                    height={h + pad * 2}
+                    rx={Math.min(w, h) * 0.12 + pad}
+                    fill="none"
+                    stroke={arrowColor}
+                    strokeWidth={baseStrokeW * 1.6}
+                  />
+                );
+              }
+              const e = diagram.edges.find((ee) => ee.id === r.id);
+              if (!e) return null;
+              const win = timeline.edgeWindows.get(e.id);
+              if (!win || windowProgress(seconds, win.start, win.end) < 1) return null;
+              return (
+                <path
+                  key={`hl-${i}`}
+                  d={polylineD(e.points, vbW, vbH)}
+                  fill="none"
+                  stroke={arrowColor}
+                  strokeWidth={baseStrokeW * 1.8}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              );
+            })}
+          </g>
+        )}
+
+
         <image
           href={imageDataUrl}
           x={0}
