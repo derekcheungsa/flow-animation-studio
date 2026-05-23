@@ -86,6 +86,7 @@ function CreatePage() {
     try {
       const res = await generate({ data: { prompt, currentChart: chart } });
       if (!res.ok) { toast.error(res.error); return; }
+      setImageResult(null);
       setChart(res.chart);
       setAnimKey((k) => k + 1);
       if (!chart && res.chart.title) setName(res.chart.title);
