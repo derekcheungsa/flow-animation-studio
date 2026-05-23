@@ -405,15 +405,6 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
           </filter>
         </defs>
 
-        <style>{`
-          @keyframes kc-fadein-${animationKey ?? "x"} {
-            from { opacity: 0; }
-            to { opacity: 1; }
-          }
-          .kc-highlight-${animationKey ?? "x"} {
-            animation: kc-fadein-${animationKey ?? "x"} 0.45s ease-out both;
-          }
-        `}</style>
 
         <rect x={0} y={0} width={vbW} height={vbH} fill="hsl(var(--muted, 0 0% 96%))" />
 
@@ -441,7 +432,7 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
           <g
             key={`hl-seg-${activeSegmentIdx}`}
             filter={`url(#glow-${animationKey ?? "x"})`}
-            className={`kc-highlight-${animationKey ?? "x"}`}
+            opacity={Math.min(1, Math.max(0, (seconds - activeSegment.startMs / 1000) / 0.45))}
             pointerEvents="none"
           >
             {activeSegment.reveal.map((r, i) => {
