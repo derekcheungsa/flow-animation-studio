@@ -1,4 +1,4 @@
-import { useState, RefObject } from "react";
+import { useState, type RefObject } from "react";
 import { toast } from "sonner";
 import type { AnimatedImageCanvasHandle } from "./AnimatedImageCanvas";
 
@@ -47,6 +47,7 @@ function svgToImage(svgStr: string): Promise<HTMLImageElement> {
 export function ImageDiagramExport({ canvasRef, fileName, disabled }: Props) {
   const [exporting, setExporting] = useState(false);
   const [aspect, setAspect] = useState<AspectKey>("16:9");
+  const [progress, setProgress] = useState<number | null>(null);
 
   async function exportVideo() {
     const handle = canvasRef.current;
@@ -85,29 +86,24 @@ export function ImageDiagramExport({ canvasRef, fileName, disabled }: Props) {
       const duration = handle.getDuration();
       const holdMs = 1200;
       const totalFrames = Math.ceil(duration * fps) + Math.ceil((holdMs / 1000) * fps);
-
-      const stream = canvas.captureStream(fps);
-      const mimeCandidates = [
-        "video/mp4;codecs=avc1",
-        "video/webm;codecs=vp9",
-        "video/webm;codecs=vp8",
-        "video/webm",
-      ];
-      const mime = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) ?? "video/webm";
-      const recorder = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 8_000_000 });
-      const chunks: BlobPart[] = [];
-      recorder.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
-      const ext = mime.startsWith("video/mp4") ? "mp4" : "webm";
-      const done = new Promise<Blob>((resolve) => {
-        recorder.onstop = () => resolve(new Blob(chunks, { type: mime }));
+      const { default: WebMWriterCtor } = await import("webm-writer");
+      const WebMWriter = WebMWriterCtor as unknown as new (options: {
+        quality: number;
+        frameRate: number;
+        transparent: boolean;
+      }) => {
+        addFrame: (frame: HTMLCanvasElement) => void;
+        complete: () => Promise<Blob>;
+      };
+      const writer = new WebMWriter({
+        quality: 0.95,
+        frameRate: fps,
+        transparent: false,
       });
-
-      recorder.start();
 
       for (let f = 0; f < totalFrames; f++) {
         const seconds = Math.min(duration, f / fps);
         handle.setSeconds(seconds);
-        // Wait for React + SVG to commit the new frame
         await new Promise((r) => requestAnimationFrame(() => r(null)));
         await new Promise((r) => requestAnimationFrame(() => r(null)));
 
@@ -117,26 +113,24 @@ export function ImageDiagramExport({ canvasRef, fileName, disabled }: Props) {
         ctx.fillStyle = "#fafafa";
         ctx.fillRect(0, 0, outW, outH);
         ctx.drawImage(img, drawX, drawY, drawW, drawH);
-
-        // Advance the canvas stream by one frame
-        await new Promise((r) => setTimeout(r, 1000 / fps));
+        writer.addFrame(canvas);
+        setProgress((f + 1) / totalFrames);
       }
 
-      recorder.stop();
-      const blob = await done;
+      const blob = await writer.complete();
 
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `${fileName.replace(/[^a-z0-9-_]+/gi, "-")}.${ext}`;
+      a.download = `${fileName.replace(/[^a-z0-9-_]+/gi, "-")}.webm`;
       a.click();
       URL.revokeObjectURL(url);
-      toast.success(`Exported as ${ext.toUpperCase()}`);
+      toast.success("Exported as WEBM");
     } catch (e) {
       console.error("Export failed:", e);
       toast.error(`Export failed: ${(e as Error)?.message ?? "unknown"}`);
     } finally {
-
+      setProgress(null);
       setExporting(false);
       canvasRef.current?.play();
     }
@@ -159,7 +153,7 @@ export function ImageDiagramExport({ canvasRef, fileName, disabled }: Props) {
         disabled={disabled || exporting}
         className="bg-primary text-primary-foreground text-sm px-3 py-1.5 rounded-md disabled:opacity-50"
       >
-        {exporting ? "Exporting…" : "Export video"}
+        {exporting ? `Exporting${progress !== null ? ` ${Math.round(progress * 100)}%` : "…"}` : "Export video"}
       </button>
     </div>
   );
