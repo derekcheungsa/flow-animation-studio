@@ -122,7 +122,7 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
   const [imgSize, setImgSize] = useState<{ w: number; h: number } | null>(null);
   const [t, setT] = useState(0);
   const [playing, setPlaying] = useState(true);
-  const [bgOpacity, setBgOpacity] = useState(0.95);
+  const [bgOpacity, setBgOpacity] = useState(0.55);
   const [speedInternal, setSpeedInternal] = useState(1);
   const speed = speedProp ?? speedInternal;
   const setSpeed = (s: number) => {
