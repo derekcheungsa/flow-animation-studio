@@ -37,6 +37,8 @@ export function AnimatedImageCanvas({
   className,
   showControls = false,
   animationKey,
+  speed: speedProp,
+  onSpeedChange,
 }: Props) {
   const [imgSize, setImgSize] = useState<{ w: number; h: number } | null>(null);
   const [t, setT] = useState(0);
