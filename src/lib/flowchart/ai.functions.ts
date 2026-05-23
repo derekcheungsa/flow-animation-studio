@@ -142,17 +142,128 @@ export const generateFlowchart = createServerFn({ method: "POST" })
     }
   });
 
-const VISION_SYSTEM = `You are a vision model that converts an image of a diagram or flowchart into clean structured JSON via the emit_flowchart tool.
+const VISION_SYSTEM = `You are a vision model that locates shapes and arrows in an image of a diagram, and emits their geometry via the emit_image_diagram tool.
+
+Coordinates are NORMALIZED to the image: x and y go from 0 (top-left) to 1 (bottom-right). All bbox and point values MUST be in [0,1].
 
 Rules:
-- Identify every distinct shape (box, rounded box, diamond, circle, oval) and treat each as a node.
-- Read the text inside each shape and use it as the node label. Keep labels short (1-5 words). If text is unreadable, use a sensible placeholder like "Step 3".
-- Use shape "diamond" for decision/branch shapes; otherwise omit shape.
-- Identify every arrow/line between shapes and emit it as an edge from source to target. Preserve direction. Include the arrow's text label (e.g. "yes", "no") when present.
-- Infer "layout": "LR" if arrows flow predominantly horizontally, "TB" if vertically.
-- Give nodes short lowercase ids (n1, n2, ...) and edges unique ids (e1, e2, ...).
+- Find every distinct shape (box, rounded box, diamond, circle, oval). For each, emit a node with:
+  - "bbox": tight bounding box {x,y,w,h} around the shape in normalized coords.
+  - "shape": "diamond" for diamond/rhombus decision shapes, "ellipse" for circles/ovals, otherwise "rect".
+  - "label": short text inside the shape if readable (optional).
+- Find every arrow / connector between shapes. For each, emit an edge with:
+  - "from" and "to": ids of the source and target nodes.
+  - "points": an ordered polyline of 2-6 points tracing the arrow from the source shape's edge to the arrowhead tip. Last point MUST be the arrowhead tip.
+- Use short ids: n1, n2 for nodes; e1, e2 for edges.
+- Set "imageWidth" and "imageHeight" to the pixel dimensions you perceived (hint only).
 - If the diagram has a clear title, set "title".
-- Output ONLY by calling emit_flowchart. No prose.`;
+- Output ONLY by calling emit_image_diagram. No prose.`;
+
+const IMAGE_DIAGRAM_TOOLS = [
+  {
+    type: "function",
+    function: {
+      name: "emit_image_diagram",
+      description: "Emit shape bboxes and arrow polylines in normalized image coordinates.",
+      parameters: {
+        type: "object",
+        properties: {
+          title: { type: "string" },
+          imageWidth: { type: "number" },
+          imageHeight: { type: "number" },
+          nodes: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                id: { type: "string" },
+                label: { type: "string" },
+                shape: { type: "string", enum: ["rect", "diamond", "ellipse"] },
+                bbox: {
+                  type: "object",
+                  properties: {
+                    x: { type: "number" },
+                    y: { type: "number" },
+                    w: { type: "number" },
+                    h: { type: "number" },
+                  },
+                  required: ["x", "y", "w", "h"],
+                  additionalProperties: false,
+                },
+              },
+              required: ["id", "bbox"],
+              additionalProperties: false,
+            },
+          },
+          edges: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                id: { type: "string" },
+                from: { type: "string" },
+                to: { type: "string" },
+                points: {
+                  type: "array",
+                  items: {
+                    type: "object",
+                    properties: {
+                      x: { type: "number" },
+                      y: { type: "number" },
+                    },
+                    required: ["x", "y"],
+                    additionalProperties: false,
+                  },
+                },
+              },
+              required: ["id", "from", "to", "points"],
+              additionalProperties: false,
+            },
+          },
+        },
+        required: ["nodes", "edges"],
+        additionalProperties: false,
+      },
+    },
+  },
+];
+
+const ImageDiagramSchema = z.object({
+  title: z.string().optional(),
+  imageWidth: z.number().optional(),
+  imageHeight: z.number().optional(),
+  nodes: z
+    .array(
+      z.object({
+        id: z.string(),
+        label: z.string().optional(),
+        shape: z.enum(["rect", "diamond", "ellipse"]).optional(),
+        bbox: z.object({
+          x: z.number(),
+          y: z.number(),
+          w: z.number(),
+          h: z.number(),
+        }),
+      })
+    )
+    .min(1)
+    .max(40),
+  edges: z
+    .array(
+      z.object({
+        id: z.string(),
+        from: z.string(),
+        to: z.string(),
+        points: z
+          .array(z.object({ x: z.number(), y: z.number() }))
+          .min(2)
+          .max(20),
+      })
+    )
+    .max(60),
+});
+
+const clamp01 = (n: number) => Math.max(0, Math.min(1, n));
 
 export const extractFlowchartFromImage = createServerFn({ method: "POST" })
   .inputValidator((input: { imageDataUrl: string }) => {
@@ -182,13 +293,13 @@ export const extractFlowchartFromImage = createServerFn({ method: "POST" })
             {
               role: "user",
               content: [
-                { type: "text", text: "Extract the flowchart from this image." },
+                { type: "text", text: "Find every shape and arrow in this diagram. Return normalized geometry." },
                 { type: "image_url", image_url: { url: data.imageDataUrl } },
               ],
             },
           ],
-          tools: TOOLS,
-          tool_choice: { type: "function", function: { name: "emit_flowchart" } },
+          tools: IMAGE_DIAGRAM_TOOLS,
+          tool_choice: { type: "function", function: { name: "emit_image_diagram" } },
         }),
       });
 
@@ -204,18 +315,36 @@ export const extractFlowchartFromImage = createServerFn({ method: "POST" })
       const call = body?.choices?.[0]?.message?.tool_calls?.[0];
       const argsStr = call?.function?.arguments;
       if (!argsStr) return { ok: false as const, error: "AI couldn't find a diagram in that image." };
-      const parsed = ChartSchema.safeParse(JSON.parse(argsStr));
+      const parsed = ImageDiagramSchema.safeParse(JSON.parse(argsStr));
       if (!parsed.success) {
-        console.error("Invalid vision chart", parsed.error);
+        console.error("Invalid vision diagram", parsed.error);
         return { ok: false as const, error: "Extracted diagram was invalid. Try another image." };
       }
       const ids = new Set(parsed.data.nodes.map((n) => n.id));
+      const nodes = parsed.data.nodes.map((n) => ({
+        ...n,
+        bbox: {
+          x: clamp01(n.bbox.x),
+          y: clamp01(n.bbox.y),
+          w: clamp01(n.bbox.w),
+          h: clamp01(n.bbox.h),
+        },
+      }));
+      const edges: typeof parsed.data.edges = [];
       for (const e of parsed.data.edges) {
-        if (!ids.has(e.from) || !ids.has(e.to)) {
-          return { ok: false as const, error: "Extracted diagram had broken connections. Try again." };
-        }
+        if (!ids.has(e.from) || !ids.has(e.to)) continue;
+        edges.push({
+          ...e,
+          points: e.points.map((p) => ({ x: clamp01(p.x), y: clamp01(p.y) })),
+        });
       }
-      return { ok: true as const, chart: parsed.data as Flowchart };
+      return {
+        ok: true as const,
+        result: {
+          imageDataUrl: data.imageDataUrl,
+          diagram: { ...parsed.data, nodes, edges },
+        },
+      };
     } catch (err) {
       console.error("extractFlowchartFromImage error", err);
       return { ok: false as const, error: "Network error. Try again." };
