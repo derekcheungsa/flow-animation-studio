@@ -9,6 +9,8 @@ interface Props {
   className?: string;
   showControls?: boolean;
   animationKey?: string | number;
+  speed?: number;
+  onSpeedChange?: (s: number) => void;
 }
 
 const VB = 1000; // virtual viewBox width unit; height derived from aspect
@@ -35,11 +37,20 @@ export function AnimatedImageCanvas({
   className,
   showControls = false,
   animationKey,
+  speed: speedProp,
+  onSpeedChange,
 }: Props) {
   const [imgSize, setImgSize] = useState<{ w: number; h: number } | null>(null);
   const [t, setT] = useState(0);
   const [playing, setPlaying] = useState(true);
   const [bgOpacity, setBgOpacity] = useState(0.6);
+  const [speedInternal, setSpeedInternal] = useState(1);
+  const speed = speedProp ?? speedInternal;
+  const setSpeed = (s: number) => {
+    const clamped = Math.max(0.1, Math.min(4, s));
+    if (onSpeedChange) onSpeedChange(clamped);
+    else setSpeedInternal(clamped);
+  };
   const rafRef = useRef<number>(0);
   const startRef = useRef<number>(0);
 
@@ -92,7 +103,7 @@ export function AnimatedImageCanvas({
     function frame(now: number) {
       if (cancelled) return;
       if (!startRef.current) startRef.current = now;
-      const elapsed = (now - startRef.current) / 1000;
+      const elapsed = ((now - startRef.current) / 1000) * speed;
       const cycle = timeline.duration + 1.5;
       const cycleT = loop ? elapsed % cycle : Math.min(elapsed, timeline.duration);
       setT(Math.min(1, cycleT / timeline.duration));
@@ -105,7 +116,7 @@ export function AnimatedImageCanvas({
       cancelled = true;
       cancelAnimationFrame(rafRef.current);
     };
-  }, [timeline, loop, playing]);
+  }, [timeline, loop, playing, speed]);
 
   const seconds = t * timeline.duration;
   const aspect = imgSize ? imgSize.h / imgSize.w : 0.6;
@@ -275,6 +286,22 @@ export function AnimatedImageCanvas({
               className="flex-1 accent-primary h-1.5"
             />
             <span className="w-8 text-right">{(bgOpacity * 100).toFixed(0)}%</span>
+          </div>
+          <div className="flex items-center gap-3">
+            <label htmlFor="anim-speed" className="whitespace-nowrap">
+              Speed
+            </label>
+            <input
+              id="anim-speed"
+              type="range"
+              min={0.25}
+              max={3}
+              step={0.05}
+              value={speed}
+              onChange={(e) => setSpeed(parseFloat(e.target.value))}
+              className="flex-1 accent-primary h-1.5"
+            />
+            <span className="w-10 text-right">{speed.toFixed(2)}×</span>
           </div>
         </div>
       )}
