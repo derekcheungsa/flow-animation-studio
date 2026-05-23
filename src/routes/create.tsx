@@ -8,8 +8,10 @@ import { FlowchartCanvas } from "@/components/FlowchartCanvas";
 import { FlowchartChat } from "@/components/FlowchartChat";
 import { FlowchartExport } from "@/components/FlowchartExport";
 import { DiagramUploader } from "@/components/DiagramUploader";
+import { AnimatedImageCanvas } from "@/components/AnimatedImageCanvas";
 import { SAMPLE_CHART, getTemplate } from "@/lib/flowchart/templates";
 import type { Flowchart } from "@/lib/flowchart/types";
+import type { ImageExtractResult } from "@/lib/flowchart/image-diagram";
 import { generateFlowchart } from "@/lib/flowchart/ai.functions";
 import { saveProject } from "@/lib/flowchart/projects.functions";
 import { supabase } from "@/integrations/supabase/client";
@@ -33,6 +35,7 @@ function CreatePage() {
   const save = useServerFn(saveProject);
 
   const [chart, setChart] = useState<Flowchart | null>(null);
+  const [imageResult, setImageResult] = useState<ImageExtractResult | null>(null);
   const [animKey, setAnimKey] = useState(0);
   const [loading, setLoading] = useState(false);
   const [name, setName] = useState("Untitled flowchart");
@@ -83,6 +86,7 @@ function CreatePage() {
     try {
       const res = await generate({ data: { prompt, currentChart: chart } });
       if (!res.ok) { toast.error(res.error); return; }
+      setImageResult(null);
       setChart(res.chart);
       setAnimKey((k) => k + 1);
       if (!chart && res.chart.title) setName(res.chart.title);
@@ -121,7 +125,16 @@ function CreatePage() {
             <FlowchartExport chart={chart} fileName={name} />
           </div>
           <div className="flex-1 bg-zinc-50 ring-1 ring-black/5 rounded-2xl p-6 min-h-[400px] flex items-center justify-center">
-            {chart ? (
+            {imageResult ? (
+              <AnimatedImageCanvas
+                imageDataUrl={imageResult.imageDataUrl}
+                diagram={imageResult.diagram}
+                loop
+                className="w-full h-full"
+                showControls
+                animationKey={animKey}
+              />
+            ) : chart ? (
               <FlowchartCanvas chart={chart} loop className="w-full h-full" showControls animationKey={animKey} />
             ) : (
               <div className="text-center text-muted-foreground">
@@ -137,16 +150,17 @@ function CreatePage() {
         {/* Chat sidebar */}
         <div className="lg:w-[380px] shrink-0 flex flex-col gap-3">
           <DiagramUploader
-            onExtracted={(c) => {
-              setChart(c);
+            onExtracted={(r) => {
+              setImageResult(r);
+              setChart(null);
               setAnimKey((k) => k + 1);
-              if (c.title) setName(c.title);
+              setName(r.diagram.title ?? "Imported diagram");
             }}
           />
           <FlowchartChat
             onSubmit={runGenerate}
             loading={loading}
-            hasChart={!!chart}
+            hasChart={!!chart || !!imageResult}
           />
         </div>
       </div>
