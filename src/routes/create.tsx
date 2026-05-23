@@ -89,7 +89,7 @@ function CreatePage() {
       if (imageResult) {
         const res = await editImage({ data: { prompt, current: imageResult.diagram, imageDataUrl: imageResult.imageDataUrl } });
         if (!res.ok) { toast.error(res.error); return; }
-        setImageResult({ imageDataUrl: imageResult.imageDataUrl, diagram: res.diagram });
+        setImageResult(res.result);
         setAnimKey((k) => k + 1);
         return;
       }
