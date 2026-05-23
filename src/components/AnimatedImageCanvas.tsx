@@ -23,6 +23,7 @@ interface Props {
   speed?: number;
   onSpeedChange?: (s: number) => void;
   scriptTimeline?: ScriptTimeline | null;
+  narrationAudioUrl?: string | null;
 }
 
 
