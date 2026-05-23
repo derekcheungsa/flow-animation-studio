@@ -405,15 +405,6 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
           </filter>
         </defs>
 
-        <style>{`
-          @keyframes kc-fadein-${animationKey ?? "x"} {
-            from { opacity: 0; }
-            to { opacity: 1; }
-          }
-          .kc-highlight-${animationKey ?? "x"} {
-            animation: kc-fadein-${animationKey ?? "x"} 0.45s ease-out both;
-          }
-        `}</style>
 
         <rect x={0} y={0} width={vbW} height={vbH} fill="hsl(var(--muted, 0 0% 96%))" />
 
