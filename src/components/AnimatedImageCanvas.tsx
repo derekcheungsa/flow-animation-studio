@@ -464,8 +464,26 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
 
   }), [timeline.duration, renderFrameToCanvas]);
 
+  useEffect(() => {
+    const onChange = () => setIsFullscreen(document.fullscreenElement === containerRef.current);
+    document.addEventListener("fullscreenchange", onChange);
+    return () => document.removeEventListener("fullscreenchange", onChange);
+  }, []);
+
+  const toggleFullscreen = async () => {
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+      } else if (containerRef.current) {
+        await containerRef.current.requestFullscreen();
+      }
+    } catch (e) {
+      console.error("Fullscreen failed:", e);
+    }
+  };
+
   return (
-    <div className={className}>
+    <div ref={containerRef} className={`${className ?? ""} ${isFullscreen ? "bg-background flex flex-col items-center justify-center p-6" : ""}`}>
       <svg
         ref={svgRef}
         viewBox={`0 0 ${vbW} ${vbH}`}
