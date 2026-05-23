@@ -17,32 +17,6 @@ const DIMENSIONS: Record<Exclude<AspectKey, "source">, { w: number; h: number }>
   "1:1": { w: 1080, h: 1080 },
 };
 
-function serializeSvg(svg: SVGSVGElement, w: number, h: number): string {
-  const clone = svg.cloneNode(true) as SVGSVGElement;
-  clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
-  clone.setAttribute("xmlns:xlink", "http://www.w3.org/1999/xlink");
-  clone.setAttribute("width", String(w));
-  clone.setAttribute("height", String(h));
-  clone.querySelectorAll("image").forEach((img) => {
-    const href = img.getAttribute("href");
-    if (href && !img.getAttribute("xlink:href")) {
-      img.setAttributeNS("http://www.w3.org/1999/xlink", "xlink:href", href);
-    }
-  });
-  return new XMLSerializer().serializeToString(clone);
-}
-
-function svgToImage(svgStr: string): Promise<HTMLImageElement> {
-  return new Promise((resolve, reject) => {
-    const blob = new Blob([svgStr], { type: "image/svg+xml;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const img = new Image();
-    img.onload = () => { resolve(img); URL.revokeObjectURL(url); };
-    img.onerror = (e) => { URL.revokeObjectURL(url); reject(e); };
-    img.src = url;
-  });
-}
-
 function evenize(n: number): number {
   return n % 2 === 0 ? n : n - 1;
 }
@@ -109,13 +83,6 @@ export function ImageDiagramExport({ canvasRef, fileName, disabled, audioBlob, a
       canvas.height = outH;
       const ctx = canvas.getContext("2d", { alpha: false })!;
 
-      const svgW = vb.width, svgH = vb.height;
-      const scale = Math.min(outW / svgW, outH / svgH);
-      const drawW = svgW * scale;
-      const drawH = svgH * scale;
-      const drawX = (outW - drawW) / 2;
-      const drawY = (outH - drawH) / 2;
-
       const fps = 24;
       const visualDuration = handle.getDuration();
       const holdMs = audioBlob ? 0 : 1200;
@@ -133,11 +100,7 @@ export function ImageDiagramExport({ canvasRef, fileName, disabled, audioBlob, a
         const seconds = Math.min(visualDuration, f / fps);
         handle.setSeconds(seconds);
         await new Promise((r) => setTimeout(r, 0));
-        const svgStr = serializeSvg(svg, drawW, drawH);
-        const img = await svgToImage(svgStr);
-        ctx.fillStyle = "#fafafa";
-        ctx.fillRect(0, 0, outW, outH);
-        ctx.drawImage(img, drawX, drawY, drawW, drawH);
+        await handle.renderFrameToCanvas(ctx, { width: outW, height: outH, seconds, backgroundFill: "#fafafa" });
       };
 
       let blob: Blob;
@@ -310,11 +273,7 @@ export function ImageDiagramExport({ canvasRef, fileName, disabled, audioBlob, a
             if (elapsed >= durationMs) { resolve(); return; }
             const seconds = Math.min(visualDuration, elapsed / 1000);
             handle.setSeconds(seconds);
-            const svgStr = serializeSvg(svg, drawW, drawH);
-            const img = await svgToImage(svgStr);
-            ctx.fillStyle = "#fafafa";
-            ctx.fillRect(0, 0, outW, outH);
-            ctx.drawImage(img, drawX, drawY, drawW, drawH);
+            await handle.renderFrameToCanvas(ctx, { width: outW, height: outH, seconds, backgroundFill: "#fafafa" });
             setProgress(Math.min(0.99, elapsed / durationMs));
             requestAnimationFrame(tick);
           };

@@ -7,6 +7,7 @@ export interface AnimatedImageCanvasHandle {
   getSvg: () => SVGSVGElement | null;
   getDuration: () => number;
   setSeconds: (s: number) => void;
+  renderFrameToCanvas: (ctx: CanvasRenderingContext2D, options: { width: number; height: number; seconds?: number; backgroundFill?: string }) => Promise<void>;
   pause: () => void;
   play: () => void;
 }
@@ -51,6 +52,60 @@ function easeOutBack(p: number) {
   return 1 + (c + 1) * Math.pow(p - 1, 3) + c * Math.pow(p - 1, 2);
 }
 
+function roundedRectPath(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
+  ctx.beginPath();
+  ctx.roundRect(x, y, Math.max(0, w), Math.max(0, h), Math.max(0, Math.min(r, w / 2, h / 2)));
+}
+
+function drawPolyline(ctx: CanvasRenderingContext2D, pts: { x: number; y: number }[], w: number, h: number, progress: number) {
+  if (pts.length < 2 || progress <= 0) return;
+
+  const target = polylineLength(pts, w, h) * Math.min(1, Math.max(0, progress));
+  let drawn = 0;
+
+  ctx.beginPath();
+  for (let i = 1; i < pts.length; i++) {
+    const a = { x: pts[i - 1].x * w, y: pts[i - 1].y * h };
+    const b = { x: pts[i].x * w, y: pts[i].y * h };
+    const segLen = Math.hypot(b.x - a.x, b.y - a.y);
+    if (i === 1) ctx.moveTo(a.x, a.y);
+
+    if (drawn + segLen <= target) {
+      ctx.lineTo(b.x, b.y);
+      drawn += segLen;
+      continue;
+    }
+
+    const remain = Math.max(0, target - drawn);
+    const ratio = segLen > 0 ? remain / segLen : 0;
+    ctx.lineTo(a.x + (b.x - a.x) * ratio, a.y + (b.y - a.y) * ratio);
+    break;
+  }
+}
+
+function drawArrowHead(ctx: CanvasRenderingContext2D, pts: { x: number; y: number }[], w: number, h: number, color: string, size: number) {
+  if (pts.length < 2) return;
+  const b = { x: pts[pts.length - 1].x * w, y: pts[pts.length - 1].y * h };
+  let a = { x: pts[pts.length - 2].x * w, y: pts[pts.length - 2].y * h };
+
+  for (let i = pts.length - 2; i >= 0; i--) {
+    const candidate = { x: pts[i].x * w, y: pts[i].y * h };
+    if (Math.hypot(b.x - candidate.x, b.y - candidate.y) > 0.01) {
+      a = candidate;
+      break;
+    }
+  }
+
+  const ang = Math.atan2(b.y - a.y, b.x - a.x);
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(b.x, b.y);
+  ctx.lineTo(b.x - size * Math.cos(ang - 0.45), b.y - size * Math.sin(ang - 0.45));
+  ctx.lineTo(b.x - size * Math.cos(ang + 0.45), b.y - size * Math.sin(ang + 0.45));
+  ctx.closePath();
+  ctx.fill();
+}
+
 export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(function AnimatedImageCanvas({
   imageDataUrl,
   diagram,
@@ -88,6 +143,8 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
   const [arrowDashed, setArrowDashed] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const imageElRef = useRef<HTMLImageElement | null>(null);
+  const imageLoadRef = useRef<Promise<HTMLImageElement> | null>(null);
 
 
   const rafRef = useRef<number>(0);
@@ -97,8 +154,18 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
 
   useEffect(() => {
     const img = new Image();
-    img.onload = () => setImgSize({ w: img.naturalWidth, h: img.naturalHeight });
+    imageLoadRef.current = new Promise<HTMLImageElement>((resolve, reject) => {
+      img.onload = () => {
+        imageElRef.current = img;
+        setImgSize({ w: img.naturalWidth, h: img.naturalHeight });
+        resolve(img);
+      };
+      img.onerror = () => reject(new Error("Failed to load diagram image"));
+    });
     img.src = imageDataUrl;
+    return () => {
+      if (imageElRef.current === img) imageElRef.current = null;
+    };
   }, [imageDataUrl]);
 
   // Compute timeline based on reveal order, or from script alignment when present.
@@ -256,6 +323,93 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
     : -1;
   const activeSegment = activeSegmentIdx >= 0 ? scriptTimeline!.segments[activeSegmentIdx] : null;
 
+  const renderFrameToCanvas = async (
+    ctx: CanvasRenderingContext2D,
+    options: { width: number; height: number; seconds?: number; backgroundFill?: string }
+  ) => {
+    const sourceImage = imageElRef.current ?? await imageLoadRef.current;
+    if (!sourceImage) throw new Error("Diagram image not ready");
+
+    const renderSeconds = Math.max(0, Math.min(timeline.duration, options.seconds ?? seconds));
+    const scale = Math.min(options.width / vbW, options.height / vbH);
+    const drawW = vbW * scale;
+    const drawH = vbH * scale;
+    const drawX = (options.width - drawW) / 2;
+    const drawY = (options.height - drawH) / 2;
+
+    ctx.save();
+    ctx.clearRect(0, 0, options.width, options.height);
+    ctx.fillStyle = options.backgroundFill ?? "#fafafa";
+    ctx.fillRect(0, 0, options.width, options.height);
+    ctx.translate(drawX, drawY);
+    ctx.scale(scale, scale);
+
+    ctx.fillStyle = options.backgroundFill ?? "#f5f5f5";
+    ctx.fillRect(0, 0, vbW, vbH);
+
+    ctx.save();
+    ctx.globalAlpha = bgOpacity;
+    ctx.drawImage(sourceImage, 0, 0, vbW, vbH);
+    ctx.restore();
+
+    for (const n of diagram.nodes) {
+      const win = timeline.nodeWindows.get(n.id);
+      if (!win) continue;
+      const p = windowProgress(renderSeconds, win.start, win.end);
+      if (p <= 0) continue;
+
+      const cx = (n.bbox.x + n.bbox.w / 2) * vbW;
+      const cy = (n.bbox.y + n.bbox.h / 2) * vbH;
+      const fullW = n.bbox.w * vbW;
+      const fullH = n.bbox.h * vbH;
+      const x0 = n.bbox.x * vbW;
+      const y0 = n.bbox.y * vbH;
+
+      let rx = 0, ry = 0, rw = fullW, rh = fullH, rr = Math.min(fullW, fullH) * 0.08;
+      if (revealStyle === "fade") {
+        rx = x0; ry = y0;
+      } else if (revealStyle === "sweep") {
+        rx = x0; ry = y0; rw = fullW * p;
+      } else if (revealStyle === "pop") {
+        const s = Math.max(0, easeOutBack(p));
+        rw = fullW * s; rh = fullH * s;
+        rx = cx - rw / 2; ry = cy - rh / 2;
+        rr = Math.min(Math.abs(rw), Math.abs(rh)) * 0.08;
+      } else {
+        rw = fullW * p; rh = fullH * p;
+        rx = cx - rw / 2; ry = cy - rh / 2;
+        rr = Math.min(rw, rh) * 0.08;
+      }
+
+      const opacity = revealStyle === "fade" ? p : revealStyle === "pop" ? Math.min(1, p * 2) : 1;
+      ctx.save();
+      roundedRectPath(ctx, rx, ry, Math.max(0, rw), Math.max(0, rh), rr);
+      ctx.clip();
+      ctx.globalAlpha = opacity;
+      ctx.drawImage(sourceImage, 0, 0, vbW, vbH);
+      ctx.restore();
+    }
+
+    ctx.save();
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.strokeStyle = arrowColor;
+    ctx.fillStyle = arrowColor;
+    ctx.lineWidth = baseStrokeW;
+    ctx.setLineDash(arrowDashed ? [baseStrokeW * 4, baseStrokeW * 3] : []);
+    for (const e of diagram.edges) {
+      const win = timeline.edgeWindows.get(e.id);
+      if (!win) continue;
+      const p = windowProgress(renderSeconds, win.start, win.end);
+      if (p <= 0) continue;
+      drawPolyline(ctx, e.points, vbW, vbH, p);
+      ctx.stroke();
+      if (p >= 0.98) drawArrowHead(ctx, e.points, vbW, vbH, arrowColor, Math.max(6, baseStrokeW * 2.4));
+    }
+    ctx.restore();
+    ctx.restore();
+  };
+
 
   function seekToMs(ms: number) {
     if (!timeline.duration) return;
@@ -274,10 +428,11 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
       const target = Math.max(0, Math.min(timeline.duration, s));
       flushSync(() => setT(target / Math.max(timeline.duration, 0.0001)));
     },
+    renderFrameToCanvas,
     pause: () => { pausedRef.current = true; cancelAnimationFrame(rafRef.current); setPlaying(false); },
     play: () => { pausedRef.current = false; startRef.current = 0; setPlaying(true); },
 
-  }), [timeline.duration]);
+  }), [timeline.duration, renderFrameToCanvas]);
 
   return (
     <div className={className}>
