@@ -56,6 +56,10 @@ function CreatePage() {
   const [scriptTimeline, setScriptTimeline] = useState<ScriptTimeline | null>(null);
   const [alignedScript, setAlignedScript] = useState<string>("");
   const [aligning, setAligning] = useState(false);
+  const [voice, setVoice] = useState<VoiceSettings>(DEFAULT_SETTINGS);
+  const [audioUrl, setAudioUrl] = useState<string | null>(null);
+  const [audioBlob, setAudioBlob] = useState<Blob | null>(null);
+  const [audioDuration, setAudioDuration] = useState<number | null>(null);
   const imageCanvasRef = useRef<AnimatedImageCanvasHandle | null>(null);
 
 
