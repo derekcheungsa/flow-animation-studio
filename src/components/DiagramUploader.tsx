@@ -41,8 +41,8 @@ export function DiagramUploader({ onExtracted }: Props) {
         toast.error(res.error);
         return;
       }
-      onExtracted(res.chart);
-      toast.success("Diagram imported — refine it with chat below.");
+      onExtracted(res.result);
+      toast.success("Diagram imported — playing animation.");
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
