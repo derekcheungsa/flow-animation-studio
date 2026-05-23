@@ -351,15 +351,53 @@ export const extractFlowchartFromImage = createServerFn({ method: "POST" })
     }
   });
 
-const EDIT_IMAGE_SYSTEM = `You edit an image-based diagram. You receive the original image plus the current diagram JSON (nodes with bboxes, edges with polyline points, in normalized [0,1] image coordinates) and a user instruction.
+async function extractDiagramFromDataUrl(apiKey: string, imageDataUrl: string) {
+  const res = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      model: "google/gemini-3.5-flash",
+      messages: [
+        { role: "system", content: VISION_SYSTEM },
+        {
+          role: "user",
+          content: [
+            { type: "text", text: "Find every shape and arrow in this diagram. Return normalized geometry." },
+            { type: "image_url", image_url: { url: imageDataUrl } },
+          ],
+        },
+      ],
+      tools: IMAGE_DIAGRAM_TOOLS,
+      tool_choice: { type: "function", function: { name: "emit_image_diagram" } },
+    }),
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    console.error("vision re-extract error", res.status, text);
+    return { ok: false as const, status: res.status };
+  }
+  const body = await res.json();
+  const argsStr = body?.choices?.[0]?.message?.tool_calls?.[0]?.function?.arguments;
+  if (!argsStr) return { ok: false as const, status: 500 };
+  const parsed = ImageDiagramSchema.safeParse(JSON.parse(argsStr));
+  if (!parsed.success) return { ok: false as const, status: 500 };
+  const ids = new Set(parsed.data.nodes.map((n) => n.id));
+  const nodes = parsed.data.nodes.map((n) => ({
+    ...n,
+    bbox: {
+      x: clamp01(n.bbox.x),
+      y: clamp01(n.bbox.y),
+      w: clamp01(n.bbox.w),
+      h: clamp01(n.bbox.h),
+    },
+  }));
+  const edges = parsed.data.edges
+    .filter((e) => ids.has(e.from) && ids.has(e.to))
+    .map((e) => ({ ...e, points: e.points.map((p) => ({ x: clamp01(p.x), y: clamp01(p.y) })) }));
+  return { ok: true as const, diagram: { ...parsed.data, nodes, edges } };
+}
 
-Rules:
-- PRESERVE existing nodes' bboxes and existing edges' points EXACTLY when keeping them — they're anchored to the image. Reuse the same ids.
-- You MAY add NEW nodes for shapes visible in the image that aren't in the current diagram. For each new node, give it a tight bbox {x,y,w,h} in normalized [0,1] coords by looking at the image, a fresh id (e.g. n10, n11…), and an optional short label.
-- You MAY add NEW edges (with fresh ids e10, e11…) and provide a polyline of 2-6 points tracing the arrow in the image; last point = arrowhead tip.
-- You MAY change labels, shapes, and edge from/to (must reference node ids you emit).
-- You MAY remove edges. Do not remove existing nodes unless explicitly asked.
-- Output ONLY by calling emit_image_diagram with the full updated diagram.`;
+const IMAGE_EDIT_INSTRUCTION = `Edit this diagram image per the user's instruction. Preserve the original style, layout, color palette, line weights, fonts, and any unchanged shapes/labels exactly. Only modify what the instruction asks. Keep it a clean diagram (boxes/diamonds/circles + arrows + readable text). Output the full edited diagram image.`;
 
 export const editImageDiagram = createServerFn({ method: "POST" })
   .inputValidator((input: { prompt: string; current: unknown; imageDataUrl: string }) => {
@@ -372,73 +410,48 @@ export const editImageDiagram = createServerFn({ method: "POST" })
     const apiKey = process.env.LOVABLE_API_KEY;
     if (!apiKey) return { ok: false as const, error: "AI is not configured." };
 
-    const current = ImageDiagramSchema.safeParse(data.current);
-    if (!current.success) return { ok: false as const, error: "Current diagram is invalid." };
-
     try {
-      const res = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
+      // Step 1: regenerate the image using Nano Banana image editing.
+      const editRes = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
         method: "POST",
         headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
         body: JSON.stringify({
-          model: "google/gemini-3.5-flash",
+          model: "google/gemini-2.5-flash-image",
           messages: [
-            { role: "system", content: EDIT_IMAGE_SYSTEM },
             {
               role: "user",
               content: [
-                { type: "text", text: `Current diagram JSON:\n${JSON.stringify(current.data)}\n\nInstruction:\n${data.prompt}` },
+                { type: "text", text: `${IMAGE_EDIT_INSTRUCTION}\n\nInstruction: ${data.prompt}` },
                 { type: "image_url", image_url: { url: data.imageDataUrl } },
               ],
             },
           ],
-          tools: IMAGE_DIAGRAM_TOOLS,
-          tool_choice: { type: "function", function: { name: "emit_image_diagram" } },
+          modalities: ["image", "text"],
         }),
       });
-
-      if (res.status === 429) return { ok: false as const, error: "Rate limit hit — try again in a moment." };
-      if (res.status === 402) return { ok: false as const, error: "AI credits exhausted. Add credits in Settings → Workspace → Usage." };
-      if (!res.ok) {
-        const text = await res.text();
-        console.error("editImageDiagram error", res.status, text);
-        return { ok: false as const, error: "Edit failed. Try again." };
+      if (editRes.status === 429) return { ok: false as const, error: "Rate limit hit — try again in a moment." };
+      if (editRes.status === 402) return { ok: false as const, error: "AI credits exhausted. Add credits in Settings → Workspace → Usage." };
+      if (!editRes.ok) {
+        const text = await editRes.text();
+        console.error("image edit error", editRes.status, text);
+        return { ok: false as const, error: "Image edit failed. Try again." };
+      }
+      const editBody = await editRes.json();
+      const newImageUrl: string | undefined =
+        editBody?.choices?.[0]?.message?.images?.[0]?.image_url?.url;
+      if (!newImageUrl?.startsWith("data:image/")) {
+        return { ok: false as const, error: "AI didn't return a new image." };
       }
 
-      const body = await res.json();
-      const argsStr = body?.choices?.[0]?.message?.tool_calls?.[0]?.function?.arguments;
-      if (!argsStr) return { ok: false as const, error: "AI returned no result." };
-      const parsed = ImageDiagramSchema.safeParse(JSON.parse(argsStr));
-      if (!parsed.success) {
-        console.error("Invalid edited diagram", parsed.error);
-        return { ok: false as const, error: "AI output was invalid. Try rephrasing." };
+      // Step 2: re-extract the diagram geometry from the new image.
+      const ext = await extractDiagramFromDataUrl(apiKey, newImageUrl);
+      if (!ext.ok) {
+        if (ext.status === 429) return { ok: false as const, error: "Rate limit hit — try again." };
+        if (ext.status === 402) return { ok: false as const, error: "AI credits exhausted." };
+        return { ok: false as const, error: "Couldn't re-read the edited diagram." };
       }
 
-      // Lock geometry for known ids; allow new ids with AI-supplied (clamped) geometry.
-      const origNodes = new Map(current.data.nodes.map((n) => [n.id, n]));
-      const nodes = parsed.data.nodes.map((n) => {
-        const orig = origNodes.get(n.id);
-        const bbox = orig
-          ? orig.bbox
-          : {
-              x: clamp01(n.bbox.x),
-              y: clamp01(n.bbox.y),
-              w: clamp01(n.bbox.w),
-              h: clamp01(n.bbox.h),
-            };
-        return { ...n, bbox };
-      });
-      const ids = new Set(nodes.map((n) => n.id));
-      const origEdges = new Map(current.data.edges.map((e) => [e.id, e]));
-      const edges = parsed.data.edges
-        .filter((e) => ids.has(e.from) && ids.has(e.to))
-        .map((e) => {
-          const orig = origEdges.get(e.id);
-          if (orig) return { ...e, points: orig.points };
-          const pts = e.points.map((p) => ({ x: clamp01(p.x), y: clamp01(p.y) }));
-          return { ...e, points: pts };
-        });
-
-      return { ok: true as const, diagram: { ...parsed.data, nodes, edges } };
+      return { ok: true as const, result: { imageDataUrl: newImageUrl, diagram: ext.diagram } };
     } catch (err) {
       console.error("editImageDiagram error", err);
       return { ok: false as const, error: "Network error. Try again." };
