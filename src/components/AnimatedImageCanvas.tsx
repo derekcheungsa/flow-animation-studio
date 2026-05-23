@@ -198,21 +198,26 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
     let cancelled = false;
     function frame(now: number) {
       if (cancelled || pausedRef.current) return;
-      if (!startRef.current) startRef.current = now;
-      const elapsed = ((now - startRef.current) / 1000) * speed;
-      const cycle = timeline.duration + endPause;
-      const cycleT = loop ? elapsed % cycle : Math.min(elapsed, timeline.duration);
-      setT(Math.min(1, cycleT / timeline.duration));
-      if (loop || cycleT < timeline.duration) {
-        rafRef.current = requestAnimationFrame(frame);
+      const a = audioElRef.current;
+      // When narration audio is loaded, drive visuals from audio time so the
+      // animation stays locked to the voiceover (no drift / lag).
+      if (a && a.duration && !isNaN(a.duration) && narrationAudioUrl) {
+        setT(Math.min(1, a.currentTime / Math.max(timeline.duration, 0.0001)));
+      } else {
+        if (!startRef.current) startRef.current = now;
+        const elapsed = ((now - startRef.current) / 1000) * speed;
+        const cycle = timeline.duration + endPause;
+        const cycleT = loop ? elapsed % cycle : Math.min(elapsed, timeline.duration);
+        setT(Math.min(1, cycleT / timeline.duration));
       }
+      rafRef.current = requestAnimationFrame(frame);
     }
     rafRef.current = requestAnimationFrame(frame);
     return () => {
       cancelled = true;
       cancelAnimationFrame(rafRef.current);
     };
-  }, [timeline, loop, playing, speed, endPause]);
+  }, [timeline, loop, playing, speed, endPause, narrationAudioUrl]);
 
   // Narration audio sync
   const audioElRef = useRef<HTMLAudioElement | null>(null);
@@ -233,11 +238,8 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
     if (!a) return;
     a.playbackRate = Math.max(0.25, Math.min(4, speed));
     if (!playing) { a.pause(); return; }
-    if (Math.abs(a.currentTime - seconds) > 0.15) {
-      a.currentTime = Math.min(seconds, a.duration || seconds);
-    }
     if (a.paused) { void a.play().catch(() => {}); }
-  }, [playing, seconds, speed]);
+  }, [playing, speed, narrationAudioUrl]);
 
   const aspect = imgSize ? imgSize.h / imgSize.w : 0.6;
   const vbW = VB;
@@ -404,12 +406,12 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
         </defs>
 
         <style>{`
-          @keyframes kc-pulse-${animationKey ?? "x"} {
-            0%, 100% { opacity: 0.55; }
-            50% { opacity: 1; }
+          @keyframes kc-fadein-${animationKey ?? "x"} {
+            from { opacity: 0; }
+            to { opacity: 1; }
           }
           .kc-highlight-${animationKey ?? "x"} {
-            animation: kc-pulse-${animationKey ?? "x"} 1.4s ease-in-out infinite;
+            animation: kc-fadein-${animationKey ?? "x"} 0.45s ease-out both;
           }
         `}</style>
 
@@ -436,8 +438,14 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
         />
 
         {activeSegment && (
-          <g filter={`url(#glow-${animationKey ?? "x"})`} className={`kc-highlight-${animationKey ?? "x"}`} pointerEvents="none">
+          <g
+            key={`hl-seg-${activeSegmentIdx}`}
+            filter={`url(#glow-${animationKey ?? "x"})`}
+            className={`kc-highlight-${animationKey ?? "x"}`}
+            pointerEvents="none"
+          >
             {activeSegment.reveal.map((r, i) => {
+              const hlColor = "#facc15"; // yellow-400
               if (r.kind === "node") {
                 const n = diagram.nodes.find((nn) => nn.id === r.id);
                 if (!n) return null;
@@ -457,7 +465,7 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
                     height={h + pad * 2}
                     rx={Math.min(w, h) * 0.12 + pad}
                     fill="none"
-                    stroke={arrowColor}
+                    stroke={hlColor}
                     strokeWidth={baseStrokeW * 1.6}
                   />
                 );
@@ -471,7 +479,7 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
                   key={`hl-${i}`}
                   d={polylineD(e.points, vbW, vbH)}
                   fill="none"
-                  stroke={arrowColor}
+                  stroke={hlColor}
                   strokeWidth={baseStrokeW * 1.8}
                   strokeLinecap="round"
                   strokeLinejoin="round"
