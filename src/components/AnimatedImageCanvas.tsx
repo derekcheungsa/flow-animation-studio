@@ -458,40 +458,56 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
         preserveAspectRatio="xMidYMid meet"
       >
         <defs>
-          {diagram.nodes.map((n) => {
-            const win = timeline.nodeWindows.get(n.id);
-            if (!win) return null;
-            const p = windowProgress(seconds, win.start, win.end);
-            if (p <= 0) return null;
-            const cx = (n.bbox.x + n.bbox.w / 2) * vbW;
-            const cy = (n.bbox.y + n.bbox.h / 2) * vbH;
-            const fullW = n.bbox.w * vbW;
-            const fullH = n.bbox.h * vbH;
-            const x0 = n.bbox.x * vbW;
-            const y0 = n.bbox.y * vbH;
+          <mask id={`${clipPrefix}-dim-mask`}>
+            <rect x={0} y={0} width={vbW} height={vbH} fill="white" />
+            {diagram.nodes.map((n) => {
+              const win = timeline.nodeWindows.get(n.id);
+              if (!win) return null;
+              const p = windowProgress(seconds, win.start, win.end);
+              if (p <= 0) return null;
+              const cx = (n.bbox.x + n.bbox.w / 2) * vbW;
+              const cy = (n.bbox.y + n.bbox.h / 2) * vbH;
+              const fullW = n.bbox.w * vbW;
+              const fullH = n.bbox.h * vbH;
+              const x0 = n.bbox.x * vbW;
+              const y0 = n.bbox.y * vbH;
 
-            let rx = 0, ry = 0, rw = fullW, rh = fullH, rr = Math.min(fullW, fullH) * 0.08;
-            if (revealStyle === "fade") {
-              rx = x0; ry = y0;
-            } else if (revealStyle === "sweep") {
-              rx = x0; ry = y0; rw = fullW * p;
-            } else if (revealStyle === "pop") {
-              const s = Math.max(0, easeOutBack(p));
-              rw = fullW * s; rh = fullH * s;
-              rx = cx - rw / 2; ry = cy - rh / 2;
-              rr = Math.min(Math.abs(rw), Math.abs(rh)) * 0.08;
-            } else {
-              // grow
-              rw = fullW * p; rh = fullH * p;
-              rx = cx - rw / 2; ry = cy - rh / 2;
-              rr = Math.min(rw, rh) * 0.08;
-            }
-            return (
-              <clipPath key={n.id} id={`${clipPrefix}-${n.id}`}>
-                <rect x={rx} y={ry} width={Math.max(0, rw)} height={Math.max(0, rh)} rx={rr} ry={rr} />
-              </clipPath>
-            );
-          })}
+              let rx = 0, ry = 0, rw = fullW, rh = fullH, rr = Math.min(fullW, fullH) * 0.08;
+              let holeAlpha = 1;
+              if (revealStyle === "fade") {
+                rx = x0; ry = y0;
+                holeAlpha = p;
+              } else if (revealStyle === "sweep") {
+                rx = x0; ry = y0; rw = fullW * p;
+              } else if (revealStyle === "pop") {
+                const s = Math.max(0, easeOutBack(p));
+                rw = fullW * s; rh = fullH * s;
+                rx = cx - rw / 2; ry = cy - rh / 2;
+                rr = Math.min(Math.abs(rw), Math.abs(rh)) * 0.08;
+                holeAlpha = Math.min(1, p * 2);
+              } else {
+                rw = fullW * p; rh = fullH * p;
+                rx = cx - rw / 2; ry = cy - rh / 2;
+                rr = Math.min(rw, rh) * 0.08;
+              }
+              const fillLevel = Math.round(holeAlpha * 255);
+              const fill = `rgb(${fillLevel},${fillLevel},${fillLevel})`;
+              return (
+                <rect
+                  key={`hole-${n.id}`}
+                  x={rx}
+                  y={ry}
+                  width={Math.max(0, rw)}
+                  height={Math.max(0, rh)}
+                  rx={rr}
+                  ry={rr}
+                  fill="black"
+                  fillOpacity={holeAlpha}
+                  style={{ fill }}
+                />
+              );
+            })}
+          </mask>
 
           <marker
             id={arrowId}
