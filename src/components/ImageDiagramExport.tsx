@@ -294,8 +294,9 @@ export function ImageDiagramExport({ canvasRef, fileName, disabled, audioBlob, a
               "-shortest",
               "out.mp4",
             ]);
-            const data = await ffmpeg.readFile("out.mp4");
-            blob = new Blob([data as Uint8Array], { type: "video/mp4" });
+            const data = (await ffmpeg.readFile("out.mp4")) as Uint8Array;
+            blob = new Blob([data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer], { type: "video/mp4" });
+
             ext = "mp4";
           } catch (e) {
             console.error("ffmpeg mux failed:", e);
