@@ -424,7 +424,7 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
           width={vbW}
           height={vbH}
           preserveAspectRatio="xMidYMid slice"
-          opacity={Math.min(1, t * 6) * bgOpacity}
+          opacity={bgOpacity}
         />
 
         <image
