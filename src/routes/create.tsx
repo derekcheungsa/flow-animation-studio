@@ -9,12 +9,14 @@ import { FlowchartChat } from "@/components/FlowchartChat";
 import { FlowchartExport } from "@/components/FlowchartExport";
 import { DiagramUploader } from "@/components/DiagramUploader";
 import { AnimatedImageCanvas } from "@/components/AnimatedImageCanvas";
+import { ScriptPanel } from "@/components/ScriptPanel";
 import { SAMPLE_CHART, getTemplate } from "@/lib/flowchart/templates";
 import type { Flowchart } from "@/lib/flowchart/types";
-import type { ImageExtractResult } from "@/lib/flowchart/image-diagram";
-import { generateFlowchart, editImageDiagram } from "@/lib/flowchart/ai.functions";
+import type { ImageExtractResult, ScriptTimeline } from "@/lib/flowchart/image-diagram";
+import { generateFlowchart, editImageDiagram, alignScriptToDiagram } from "@/lib/flowchart/ai.functions";
 import { saveProject } from "@/lib/flowchart/projects.functions";
 import { supabase } from "@/integrations/supabase/client";
+
 
 const searchSchema = z.object({
   prompt: z.string().optional(),
