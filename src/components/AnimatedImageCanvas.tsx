@@ -84,6 +84,8 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
   const [arrowWidth, setArrowWidth] = useState(1); // 1 = default
   const [arrowDashed, setArrowDashed] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const svgRef = useRef<SVGSVGElement | null>(null);
+
 
   const rafRef = useRef<number>(0);
   const startRef = useRef<number>(0);
