@@ -3,10 +3,10 @@ import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
 import { Upload, Loader2, X } from "lucide-react";
 import { extractFlowchartFromImage } from "@/lib/flowchart/ai.functions";
-import type { Flowchart } from "@/lib/flowchart/types";
+import type { ImageExtractResult } from "@/lib/flowchart/image-diagram";
 
 interface Props {
-  onExtracted: (chart: Flowchart) => void;
+  onExtracted: (result: ImageExtractResult) => void;
 }
 
 const MAX_BYTES = 5 * 1024 * 1024;
