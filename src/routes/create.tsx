@@ -179,7 +179,13 @@ function CreatePage() {
               Save
             </button>
             {imageResult ? (
-              <ImageDiagramExport canvasRef={imageCanvasRef} fileName={name} disabled={!imageResult} />
+              <ImageDiagramExport
+                canvasRef={imageCanvasRef}
+                fileName={name}
+                disabled={!imageResult}
+                audioBlob={audioBlob}
+                audioDuration={audioDuration}
+              />
             ) : (
               <FlowchartExport chart={chart} fileName={name} />
             )}
@@ -197,6 +203,7 @@ function CreatePage() {
                 speed={animSpeed}
                 onSpeedChange={setAnimSpeed}
                 scriptTimeline={scriptTimeline}
+                narrationAudioUrl={audioUrl}
               />
             ) : chart ? (
               <FlowchartCanvas chart={chart} loop className="w-full h-full" showControls animationKey={animKey} />
