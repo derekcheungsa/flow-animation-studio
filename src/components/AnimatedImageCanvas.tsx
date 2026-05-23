@@ -249,6 +249,13 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
   const arrowId = `arr-${animationKey ?? "x"}`;
   const baseStrokeW = Math.max(2.5, vbH * 0.006) * arrowWidth;
 
+  const activeSegmentIdx = scriptTimeline
+    ? scriptTimeline.segments.findIndex(
+        (s) => seconds * 1000 >= s.startMs && seconds * 1000 < s.endMs
+      )
+    : -1;
+  const activeSegment = activeSegmentIdx >= 0 ? scriptTimeline!.segments[activeSegmentIdx] : null;
+
 
   function seekToMs(ms: number) {
     if (!timeline.duration) return;
