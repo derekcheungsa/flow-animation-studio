@@ -1,10 +1,13 @@
 import { createFileRoute, redirect, Outlet } from "@tanstack/react-router";
-import { supabase } from "@/integrations/supabase/client";
 
 export const Route = createFileRoute("/_authenticated")({
-  beforeLoad: async ({ location }) => {
-    const { data } = await supabase.auth.getUser();
-    if (!data.user) {
+  beforeLoad: ({ location }) => {
+    if (typeof window === "undefined") {
+      return;
+    }
+
+    const hasProjectSession = document.cookie.includes("sb-");
+    if (!hasProjectSession) {
       throw redirect({ to: "/login", search: { redirect: location.href } });
     }
   },
