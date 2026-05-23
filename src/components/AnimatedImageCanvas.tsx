@@ -639,7 +639,7 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
             <span className="w-10 text-right">{speed.toFixed(2)}×</span>
           </div>
           <div className="flex items-center gap-3">
-            <label className="whitespace-nowrap w-32">Background opacity</label>
+            <label className="whitespace-nowrap w-32">Dim outside highlights</label>
             <input type="range" min={0} max={1} step={0.05} value={bgOpacity}
               onChange={(e) => setBgOpacity(parseFloat(e.target.value))}
               className="flex-1 accent-primary h-1.5" />
