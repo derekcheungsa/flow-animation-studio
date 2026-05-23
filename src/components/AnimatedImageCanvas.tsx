@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { windowProgress } from "@/lib/flowchart/layout";
-import type { ImageDiagram } from "@/lib/flowchart/image-diagram";
+import type { ImageDiagram, ScriptTimeline } from "@/lib/flowchart/image-diagram";
 
 type RevealStyle = "grow" | "fade" | "sweep" | "pop";
 type RevealOrder = "sequential" | "all" | "top-down" | "random";
@@ -14,7 +14,9 @@ interface Props {
   animationKey?: string | number;
   speed?: number;
   onSpeedChange?: (s: number) => void;
+  scriptTimeline?: ScriptTimeline | null;
 }
+
 
 const VB = 1000;
 
