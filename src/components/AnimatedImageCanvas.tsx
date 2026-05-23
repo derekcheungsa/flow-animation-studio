@@ -39,6 +39,7 @@ export function AnimatedImageCanvas({
   const [imgSize, setImgSize] = useState<{ w: number; h: number } | null>(null);
   const [t, setT] = useState(0);
   const [playing, setPlaying] = useState(true);
+  const [bgOpacity, setBgOpacity] = useState(0.6);
   const rafRef = useRef<number>(0);
   const startRef = useRef<number>(0);
 
