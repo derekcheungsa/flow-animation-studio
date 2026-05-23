@@ -116,7 +116,7 @@ export function AnimatedImageCanvas({
       cancelled = true;
       cancelAnimationFrame(rafRef.current);
     };
-  }, [timeline, loop, playing]);
+  }, [timeline, loop, playing, speed]);
 
   const seconds = t * timeline.duration;
   const aspect = imgSize ? imgSize.h / imgSize.w : 0.6;
