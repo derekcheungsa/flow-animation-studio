@@ -6,6 +6,8 @@ interface Props {
   canvasRef: RefObject<AnimatedImageCanvasHandle | null>;
   fileName: string;
   disabled?: boolean;
+  audioBlob?: Blob | null;
+  audioDuration?: number | null;
 }
 
 type AspectKey = "16:9" | "9:16" | "1:1" | "source";
@@ -41,7 +43,6 @@ function svgToImage(svgStr: string): Promise<HTMLImageElement> {
   });
 }
 
-// Ensure dimensions are even (required by H.264).
 function evenize(n: number): number {
   return n % 2 === 0 ? n : n - 1;
 }
@@ -62,7 +63,22 @@ async function canWebCodecsH264(w: number, h: number, fps: number): Promise<bool
   }
 }
 
-export function ImageDiagramExport({ canvasRef, fileName, disabled }: Props) {
+async function canAACEncode(sampleRate: number, channels: number): Promise<boolean> {
+  if (typeof AudioEncoder === "undefined") return false;
+  try {
+    const res = await AudioEncoder.isConfigSupported({
+      codec: "mp4a.40.2",
+      sampleRate,
+      numberOfChannels: channels,
+      bitrate: 128_000,
+    });
+    return !!res.supported;
+  } catch {
+    return false;
+  }
+}
+
+export function ImageDiagramExport({ canvasRef, fileName, disabled, audioBlob, audioDuration }: Props) {
   const [exporting, setExporting] = useState(false);
   const [aspect, setAspect] = useState<AspectKey>("16:9");
   const [progress, setProgress] = useState<number | null>(null);
@@ -101,14 +117,16 @@ export function ImageDiagramExport({ canvasRef, fileName, disabled }: Props) {
       const drawY = (outH - drawH) / 2;
 
       const fps = 24;
-      const duration = handle.getDuration();
-      const holdMs = 1200;
-      const totalFrames = Math.ceil(duration * fps) + Math.ceil((holdMs / 1000) * fps);
+      const visualDuration = handle.getDuration();
+      const holdMs = audioBlob ? 0 : 1200;
+      // If we have narration audio, prefer its real duration so video ends with audio.
+      const totalSeconds = audioBlob && audioDuration ? audioDuration : visualDuration + holdMs / 1000;
+      const totalFrames = Math.max(1, Math.ceil(totalSeconds * fps));
 
       const useWebCodecs = await canWebCodecsH264(outW, outH, fps);
 
       const renderFrame = async (f: number) => {
-        const seconds = Math.min(duration, f / fps);
+        const seconds = Math.min(visualDuration, f / fps);
         handle.setSeconds(seconds);
         await new Promise((r) => setTimeout(r, 0));
         const svgStr = serializeSvg(svg, drawW, drawH);
@@ -122,24 +140,94 @@ export function ImageDiagramExport({ canvasRef, fileName, disabled }: Props) {
       let ext: "mp4" | "webm";
 
       if (useWebCodecs) {
+        // Decode audio (if any) up-front so we can configure the muxer.
+        let audioBuffer: AudioBuffer | null = null;
+        let includeAudio = false;
+        if (audioBlob) {
+          try {
+            const ac = new AudioContext();
+            const ab = await audioBlob.arrayBuffer();
+            audioBuffer = await ac.decodeAudioData(ab.slice(0));
+            await ac.close();
+            includeAudio = await canAACEncode(audioBuffer.sampleRate, Math.min(2, audioBuffer.numberOfChannels));
+            if (!includeAudio) toast.message("AAC encoding unsupported here — exporting video only");
+          } catch (e) {
+            console.error("Audio decode failed:", e);
+            toast.message("Couldn't decode narration audio — exporting video only");
+          }
+        }
+
         const { Muxer, ArrayBufferTarget } = await import("mp4-muxer");
+        const audioChannels = audioBuffer ? Math.min(2, audioBuffer.numberOfChannels) : 0;
+        const audioSampleRate = audioBuffer?.sampleRate ?? 0;
         const target = new ArrayBufferTarget();
         const muxer = new Muxer({
           target,
           video: { codec: "avc", width: outW, height: outH, frameRate: fps },
+          ...(includeAudio && audioBuffer
+            ? { audio: { codec: "aac", numberOfChannels: audioChannels, sampleRate: audioSampleRate } }
+            : {}),
           fastStart: "in-memory",
         });
-        const encoder = new VideoEncoder({
+
+        const videoEncoder = new VideoEncoder({
           output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
           error: (e) => { throw e; },
         });
-        encoder.configure({
+        videoEncoder.configure({
           codec: "avc1.42E01F",
           width: outW,
           height: outH,
           framerate: fps,
           bitrate: 6_000_000,
         });
+
+        // Audio encoder (optional)
+        let audioEncoder: AudioEncoder | null = null;
+        if (includeAudio && audioBuffer) {
+          audioEncoder = new AudioEncoder({
+            output: (chunk, meta) => muxer.addAudioChunk(chunk, meta),
+            error: (e) => { throw e; },
+          });
+          audioEncoder.configure({
+            codec: "mp4a.40.2",
+            sampleRate: audioSampleRate,
+            numberOfChannels: audioChannels,
+            bitrate: 128_000,
+          });
+
+          // Slice the buffer into ~20ms chunks of interleaved float32 PCM.
+          const frameSize = Math.round(audioSampleRate * 0.02);
+          const totalSamples = audioBuffer.length;
+          const ch0 = audioBuffer.getChannelData(0);
+          const ch1 = audioChannels > 1
+            ? (audioBuffer.numberOfChannels > 1 ? audioBuffer.getChannelData(1) : ch0)
+            : null;
+
+          for (let offset = 0; offset < totalSamples; offset += frameSize) {
+            const count = Math.min(frameSize, totalSamples - offset);
+            const interleaved = new Float32Array(count * audioChannels);
+            if (audioChannels === 1) {
+              interleaved.set(ch0.subarray(offset, offset + count));
+            } else {
+              for (let i = 0; i < count; i++) {
+                interleaved[i * 2] = ch0[offset + i];
+                interleaved[i * 2 + 1] = ch1![offset + i];
+              }
+            }
+            const timestamp = Math.round((offset / audioSampleRate) * 1_000_000);
+            const ad = new AudioData({
+              format: "f32",
+              sampleRate: audioSampleRate,
+              numberOfFrames: count,
+              numberOfChannels: audioChannels,
+              timestamp,
+              data: interleaved,
+            });
+            audioEncoder.encode(ad);
+            ad.close();
+          }
+        }
 
         const usPerFrame = 1_000_000 / fps;
         for (let f = 0; f < totalFrames; f++) {
@@ -148,25 +236,26 @@ export function ImageDiagramExport({ canvasRef, fileName, disabled }: Props) {
             timestamp: Math.round(f * usPerFrame),
             duration: Math.round(usPerFrame),
           });
-          encoder.encode(frame, { keyFrame: f % (fps * 2) === 0 });
+          videoEncoder.encode(frame, { keyFrame: f % (fps * 2) === 0 });
           frame.close();
           setProgress((f + 1) / totalFrames);
-          // Backpressure: don't queue more than ~30 frames ahead.
-          if (encoder.encodeQueueSize > 30) {
+          if (videoEncoder.encodeQueueSize > 30) {
             await new Promise<void>((r) => {
-              const wait = () => encoder.encodeQueueSize > 10
+              const wait = () => videoEncoder.encodeQueueSize > 10
                 ? setTimeout(wait, 5)
                 : r();
               wait();
             });
           }
         }
-        await encoder.flush();
-        encoder.close();
+        await videoEncoder.flush();
+        videoEncoder.close();
+        if (audioEncoder) { await audioEncoder.flush(); audioEncoder.close(); }
         muxer.finalize();
         blob = new Blob([target.buffer], { type: "video/mp4" });
         ext = "mp4";
       } else {
+        if (audioBlob) toast.message("Audio export requires WebCodecs — exporting video only");
         const { default: WebMWriterCtor } = await import("webm-writer");
         const WebMWriter = WebMWriterCtor as unknown as new (options: {
           quality: number;

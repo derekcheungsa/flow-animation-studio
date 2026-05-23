@@ -23,6 +23,7 @@ interface Props {
   speed?: number;
   onSpeedChange?: (s: number) => void;
   scriptTimeline?: ScriptTimeline | null;
+  narrationAudioUrl?: string | null;
 }
 
 
@@ -59,6 +60,7 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
   speed: speedProp,
   onSpeedChange,
   scriptTimeline,
+  narrationAudioUrl,
 }, ref) {
 
   const [imgSize, setImgSize] = useState<{ w: number; h: number } | null>(null);
@@ -212,8 +214,31 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
     };
   }, [timeline, loop, playing, speed, endPause]);
 
+  // Narration audio sync
+  const audioElRef = useRef<HTMLAudioElement | null>(null);
+  useEffect(() => {
+    if (!narrationAudioUrl) {
+      if (audioElRef.current) { audioElRef.current.pause(); audioElRef.current = null; }
+      return;
+    }
+    const a = new Audio(narrationAudioUrl);
+    a.preload = "auto";
+    audioElRef.current = a;
+    return () => { a.pause(); audioElRef.current = null; };
+  }, [narrationAudioUrl]);
 
   const seconds = t * timeline.duration;
+  useEffect(() => {
+    const a = audioElRef.current;
+    if (!a) return;
+    a.playbackRate = Math.max(0.25, Math.min(4, speed));
+    if (!playing) { a.pause(); return; }
+    if (Math.abs(a.currentTime - seconds) > 0.15) {
+      a.currentTime = Math.min(seconds, a.duration || seconds);
+    }
+    if (a.paused) { void a.play().catch(() => {}); }
+  }, [playing, seconds, speed]);
+
   const aspect = imgSize ? imgSize.h / imgSize.w : 0.6;
   const vbW = VB;
   const vbH = VB * aspect;
