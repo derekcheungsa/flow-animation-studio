@@ -133,9 +133,10 @@ export function ImageDiagramExport({ canvasRef, fileName, disabled }: Props) {
       URL.revokeObjectURL(url);
       toast.success(`Exported as ${ext.toUpperCase()}`);
     } catch (e) {
-      console.error(e);
-      toast.error("Export failed. Try a different browser.");
+      console.error("Export failed:", e);
+      toast.error(`Export failed: ${(e as Error)?.message ?? "unknown"}`);
     } finally {
+
       setExporting(false);
       canvasRef.current?.play();
     }
