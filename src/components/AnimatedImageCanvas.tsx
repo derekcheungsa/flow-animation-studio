@@ -89,6 +89,8 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
 
   const rafRef = useRef<number>(0);
   const startRef = useRef<number>(0);
+  const pausedRef = useRef<boolean>(false);
+
 
   useEffect(() => {
     const img = new Image();
@@ -193,7 +195,7 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
     if (!playing) return;
     let cancelled = false;
     function frame(now: number) {
-      if (cancelled) return;
+      if (cancelled || pausedRef.current) return;
       if (!startRef.current) startRef.current = now;
       const elapsed = ((now - startRef.current) / 1000) * speed;
       const cycle = timeline.duration + endPause;
@@ -209,6 +211,7 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
       cancelAnimationFrame(rafRef.current);
     };
   }, [timeline, loop, playing, speed, endPause]);
+
 
   const seconds = t * timeline.duration;
   const aspect = imgSize ? imgSize.h / imgSize.w : 0.6;
@@ -242,8 +245,9 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
       const target = Math.max(0, Math.min(timeline.duration, s));
       setT(target / Math.max(timeline.duration, 0.0001));
     },
-    pause: () => setPlaying(false),
-    play: () => { startRef.current = 0; setPlaying(true); },
+    pause: () => { pausedRef.current = true; cancelAnimationFrame(rafRef.current); setPlaying(false); },
+    play: () => { pausedRef.current = false; startRef.current = 0; setPlaying(true); },
+
   }), [timeline.duration]);
 
   return (
