@@ -1,4 +1,5 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { windowProgress } from "@/lib/flowchart/layout";
 import type { ImageDiagram, ScriptTimeline } from "@/lib/flowchart/image-diagram";
 
@@ -270,7 +271,7 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
     getDuration: () => timeline.duration,
     setSeconds: (s: number) => {
       const target = Math.max(0, Math.min(timeline.duration, s));
-      setT(target / Math.max(timeline.duration, 0.0001));
+      flushSync(() => setT(target / Math.max(timeline.duration, 0.0001)));
     },
     pause: () => { pausedRef.current = true; cancelAnimationFrame(rafRef.current); setPlaying(false); },
     play: () => { pausedRef.current = false; startRef.current = 0; setPlaying(true); },
