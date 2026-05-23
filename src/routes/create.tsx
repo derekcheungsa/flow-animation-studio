@@ -32,6 +32,7 @@ function CreatePage() {
   const search = useSearch({ from: "/create" });
   const navigate = useNavigate();
   const generate = useServerFn(generateFlowchart);
+  const editImage = useServerFn(editImageDiagram);
   const save = useServerFn(saveProject);
 
   const [chart, setChart] = useState<Flowchart | null>(null);
