@@ -419,10 +419,12 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
     }
 
     const scale = Math.min(options.width / vbW, options.height / vbH);
-    const drawW = vbW * scale;
-    const drawH = vbH * scale;
-    const drawX = (options.width - drawW) / 2;
-    const drawY = (options.height - drawH) / 2;
+    const rawW = vbW * scale;
+    const rawH = vbH * scale;
+    const drawX = Math.floor((options.width - rawW) / 2);
+    const drawY = Math.floor((options.height - rawH) / 2);
+    const drawW = Math.ceil(rawW + ((options.width - rawW) / 2 - drawX));
+    const drawH = Math.ceil(rawH + ((options.height - rawH) / 2 - drawY));
 
     const clone = svg.cloneNode(true) as SVGSVGElement;
     clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
