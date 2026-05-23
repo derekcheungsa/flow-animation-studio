@@ -15,8 +15,11 @@ import { SAMPLE_CHART, getTemplate } from "@/lib/flowchart/templates";
 import type { Flowchart } from "@/lib/flowchart/types";
 import type { ImageExtractResult, ScriptTimeline } from "@/lib/flowchart/image-diagram";
 import { generateFlowchart, editImageDiagram, alignScriptToDiagram } from "@/lib/flowchart/ai.functions";
+import { synthesizeNarration } from "@/lib/flowchart/tts.functions";
 import { saveProject } from "@/lib/flowchart/projects.functions";
 import { supabase } from "@/integrations/supabase/client";
+import { DEFAULT_SETTINGS, type VoiceSettings } from "@/types/voiceover";
+import { VoiceSettingsPanel } from "@/components/VoiceSettingsPanel";
 
 
 const searchSchema = z.object({
