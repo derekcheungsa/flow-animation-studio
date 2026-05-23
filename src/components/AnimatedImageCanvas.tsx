@@ -198,21 +198,26 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
     let cancelled = false;
     function frame(now: number) {
       if (cancelled || pausedRef.current) return;
-      if (!startRef.current) startRef.current = now;
-      const elapsed = ((now - startRef.current) / 1000) * speed;
-      const cycle = timeline.duration + endPause;
-      const cycleT = loop ? elapsed % cycle : Math.min(elapsed, timeline.duration);
-      setT(Math.min(1, cycleT / timeline.duration));
-      if (loop || cycleT < timeline.duration) {
-        rafRef.current = requestAnimationFrame(frame);
+      const a = audioElRef.current;
+      // When narration audio is loaded, drive visuals from audio time so the
+      // animation stays locked to the voiceover (no drift / lag).
+      if (a && a.duration && !isNaN(a.duration) && narrationAudioUrl) {
+        setT(Math.min(1, a.currentTime / Math.max(timeline.duration, 0.0001)));
+      } else {
+        if (!startRef.current) startRef.current = now;
+        const elapsed = ((now - startRef.current) / 1000) * speed;
+        const cycle = timeline.duration + endPause;
+        const cycleT = loop ? elapsed % cycle : Math.min(elapsed, timeline.duration);
+        setT(Math.min(1, cycleT / timeline.duration));
       }
+      rafRef.current = requestAnimationFrame(frame);
     }
     rafRef.current = requestAnimationFrame(frame);
     return () => {
       cancelled = true;
       cancelAnimationFrame(rafRef.current);
     };
-  }, [timeline, loop, playing, speed, endPause]);
+  }, [timeline, loop, playing, speed, endPause, narrationAudioUrl]);
 
   // Narration audio sync
   const audioElRef = useRef<HTMLAudioElement | null>(null);
@@ -233,11 +238,8 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
     if (!a) return;
     a.playbackRate = Math.max(0.25, Math.min(4, speed));
     if (!playing) { a.pause(); return; }
-    if (Math.abs(a.currentTime - seconds) > 0.15) {
-      a.currentTime = Math.min(seconds, a.duration || seconds);
-    }
     if (a.paused) { void a.play().catch(() => {}); }
-  }, [playing, seconds, speed]);
+  }, [playing, speed, narrationAudioUrl]);
 
   const aspect = imgSize ? imgSize.h / imgSize.w : 0.6;
   const vbW = VB;
