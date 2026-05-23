@@ -245,7 +245,7 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
   const aspect = imgSize ? imgSize.h / imgSize.w : 0.6;
   const vbW = VB;
   const vbH = VB * aspect;
-  const maskId = `reveal-${animationKey ?? "x"}`;
+  const clipPrefix = `clip-${animationKey ?? "x"}`;
   const arrowId = `arr-${animationKey ?? "x"}`;
   const baseStrokeW = Math.max(2.5, vbH * 0.006) * arrowWidth;
 
