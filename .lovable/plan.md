@@ -1,17 +1,18 @@
 ## Problem
-The AI mapper is putting reveals on the wrong sentence index — e.g. "the whole thing runs on a single message" lights up as the 2nd reveal instead of near the end. The current model (`google/gemini-3-flash-preview`) is fast but inconsistent at precise index mapping over long scripts.
+The token-overlap filter I added is too aggressive: it drops valid reveals when the narrator paraphrases (e.g. label is "The Problem" but the opening sentence doesn't include "problem" as a token, or the label words are mostly stopwords). Result: the first node never highlights.
 
 ## Fix
-In `src/lib/flowchart/ai.functions.ts` `alignScriptToDiagram`:
+In `src/lib/flowchart/ai.functions.ts`, change the validation from a **drop-if-no-overlap** filter to a **reassign-if-better-match-exists** pass:
 
-1. **Upgrade model** to `google/gemini-3.1-pro-preview` (Gemini 3 Pro — stronger reasoning, much better at structured index mapping).
+1. Keep the AI's mapping as the default — never drop a reveal just because the assigned sentence lacks token overlap.
+2. For each reveal, compute token overlap between the label and the assigned sentence. If overlap is zero AND some OTHER sentence has clear overlap with that label, move the reveal to that better sentence (earliest such sentence).
+3. If no sentence has overlap, trust the AI's assignment and keep it as-is.
+4. Preserve the "reveal each id only once" and unknown-id filters.
 
-2. **Tighten the system prompt** with stricter rules:
-   - "Only map an id to a sentence if that sentence contains a literal or clearly paraphrased reference to the node's label or the edge's from→to relationship."
-   - "When in doubt, leave the sentence empty rather than guessing."
-   - "Scan ALL sentences before assigning — pick the EARLIEST sentence where the id is actually discussed, not the first plausible one."
-
-3. **Post-process validation**: after parsing, do a token-overlap sanity check — for each reveal, verify the assigned sentence contains a non-stopword token from the node's label (or from/to labels for edges). If not, drop that reveal so it stays unhighlighted rather than wrongly highlighted.
+This way:
+- Pro's intended mapping wins when it's plausible.
+- Obvious wrong-sentence assignments (label discussed at sentence 14, AI put it at sentence 2 but sentence 14 has the matching word) get corrected.
+- Paraphrased intros where no sentence contains the label tokens still highlight, on the AI's chosen sentence.
 
 ## Files
-- `src/lib/flowchart/ai.functions.ts` — update `ALIGN_SYSTEM`, model in the fetch body (line ~578), and add token-overlap validation in the reveal-building loop.
+- `src/lib/flowchart/ai.functions.ts` — replace the overlap-drop logic with the reassign pass (lines ~603-670 area).
