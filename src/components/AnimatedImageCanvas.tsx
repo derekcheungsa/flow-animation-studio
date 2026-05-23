@@ -489,11 +489,12 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
   };
 
   return (
-    <div ref={containerRef} className={`${className ?? ""} ${isFullscreen ? "bg-background flex flex-col items-center justify-center p-6" : ""}`}>
+    <div className={className ?? ""}>
+      <div ref={stageRef} className={isFullscreen ? "bg-background flex min-h-screen items-center justify-center p-0" : ""}>
       <svg
         ref={svgRef}
         viewBox={`0 0 ${vbW} ${vbH}`}
-        className="w-full h-full"
+        className={isFullscreen ? "max-h-screen w-auto max-w-screen h-auto" : "w-full h-full"}
         preserveAspectRatio="xMidYMid meet"
       >
         <defs>
@@ -611,6 +612,7 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
           );
         })}
       </svg>
+      </div>
 
       {scriptTimeline && scriptTimeline.segments.length > 0 && (
         <div className="mt-3 space-y-2">
