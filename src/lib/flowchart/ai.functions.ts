@@ -463,14 +463,16 @@ export const editImageDiagram = createServerFn({ method: "POST" })
 const ALIGN_SYSTEM = `You map a narrator's spoken script onto a diagram's nodes and edges.
 
 You receive:
-- A list of NODES (id + label) and EDGES (id, from, to).
+- A list of NODES (id + label) and EDGES (id, from, to with labels).
 - The SCRIPT, pre-split into numbered SENTENCES (do not re-split or rewrite).
 
-For EACH sentence index, decide which node/edge ids the narrator is talking about in THAT sentence and that should be highlighted while it is being read. Rules:
-- Reveal an id only in the FIRST sentence that actually discusses it. Do not re-reveal in later sentences.
-- A sentence may map to zero, one, or several ids. Leave it empty if no specific shape/arrow is mentioned (e.g. intros like "what we are covering today").
+For EACH sentence index, decide which node/edge ids the narrator is talking about in THAT sentence. Strict rules:
+- Only map an id to a sentence if that sentence contains a LITERAL or clearly paraphrased reference to the node's label (or, for edges, the from→to relationship between two labels).
+- When in doubt, leave the sentence EMPTY rather than guessing. It is much better to under-highlight than to highlight the wrong sentence.
+- Scan ALL sentences before assigning. Pick the EARLIEST sentence where the id is actually discussed, not the first plausible one. An id mentioned only at the end of the script MUST be revealed in a LATE sentence, not an early one.
+- Reveal an id only ONCE, in that first sentence. Do not re-reveal in later sentences.
+- A sentence may map to zero, one, or several ids. Generic intros/outros ("today we'll cover...", "that's the whole flow") should be empty.
 - Use ONLY the provided ids. Do not invent.
-- Pay close attention to sentence order: an id mentioned at the end of the script must be revealed in a LATE sentence, not an early one.
 
 Output ONLY by calling emit_alignment with an entry per sentence index.`;
 
