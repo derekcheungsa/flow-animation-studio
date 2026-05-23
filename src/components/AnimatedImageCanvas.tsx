@@ -208,6 +208,23 @@ export function AnimatedImageCanvas({
   const arrowId = `arr-${animationKey ?? "x"}`;
   const baseStrokeW = Math.max(2.5, vbH * 0.006) * arrowWidth;
 
+  const activeSegmentIdx = scriptTimeline
+    ? scriptTimeline.segments.findIndex(
+        (s) => seconds * 1000 >= s.startMs && seconds * 1000 < s.endMs
+      )
+    : -1;
+  const activeSegment = activeSegmentIdx >= 0 ? scriptTimeline!.segments[activeSegmentIdx] : null;
+
+  function seekToMs(ms: number) {
+    if (!timeline.duration) return;
+    const cycle = timeline.duration + endPause;
+    const target = Math.max(0, Math.min(timeline.duration, ms / 1000));
+    startRef.current = performance.now() - (target / speed) * 1000;
+    setT(target / timeline.duration);
+    void cycle;
+  }
+
+
   return (
     <div className={className}>
       <svg
