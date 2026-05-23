@@ -82,8 +82,36 @@ function CreatePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  function tryParseSpeed(prompt: string): number | null {
+    const p = prompt.toLowerCase().trim();
+    // explicit multipliers: "2x", "0.5x", "by 2x", "1.5 times"
+    const mul = p.match(/(\d+(?:\.\d+)?)\s*(?:x|times|×)/);
+    if (mul) {
+      const n = parseFloat(mul[1]);
+      if (n > 0 && n < 20) {
+        if (/slow(er)?|slower|slow down/.test(p)) return Math.max(0.1, animSpeed / n);
+        if (/faster|speed up|quicker/.test(p)) return Math.min(4, animSpeed * n);
+        // Bare "set to 2x" → absolute
+        return Math.max(0.1, Math.min(4, n));
+      }
+    }
+    if (/(reset|normal).*speed|speed.*(reset|normal)/.test(p)) return 1;
+    if (/slow(er)?( it)?( down)?$|slow down/.test(p)) return Math.max(0.1, animSpeed / 1.5);
+    if (/(faster|speed it up|speed up)$/.test(p)) return Math.min(4, animSpeed * 1.5);
+    return null;
+  }
+
   async function runGenerate(prompt: string) {
     if (!prompt.trim()) return;
+
+    // Handle animation-speed commands locally — they're not image edits.
+    const newSpeed = tryParseSpeed(prompt);
+    if (newSpeed !== null) {
+      setAnimSpeed(newSpeed);
+      toast.success(`Animation speed: ${newSpeed.toFixed(2)}×`);
+      return;
+    }
+
     setLoading(true);
     try {
       // If an imported image is active, edit its diagram in-place (preserves bboxes/background).
