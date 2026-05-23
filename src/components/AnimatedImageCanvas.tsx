@@ -227,19 +227,18 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
     return () => { a.pause(); audioElRef.current = null; };
   }, [narrationAudioUrl]);
 
-  const secondsForSync = t * timeline.duration;
+  const seconds = t * timeline.duration;
   useEffect(() => {
     const a = audioElRef.current;
     if (!a) return;
     a.playbackRate = Math.max(0.25, Math.min(4, speed));
     if (!playing) { a.pause(); return; }
-    if (Math.abs(a.currentTime - secondsForSync) > 0.15) {
-      a.currentTime = Math.min(secondsForSync, a.duration || secondsForSync);
+    if (Math.abs(a.currentTime - seconds) > 0.15) {
+      a.currentTime = Math.min(seconds, a.duration || seconds);
     }
     if (a.paused) { void a.play().catch(() => {}); }
-  }, [playing, secondsForSync, speed]);
+  }, [playing, seconds, speed]);
 
-  const seconds = t * timeline.duration;
   const aspect = imgSize ? imgSize.h / imgSize.w : 0.6;
   const vbW = VB;
   const vbH = VB * aspect;
