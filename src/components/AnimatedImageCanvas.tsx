@@ -187,7 +187,18 @@ export function AnimatedImageCanvas({
         {/* Faint base so the page doesn't flash empty */}
         <rect x={0} y={0} width={vbW} height={vbH} fill="hsl(var(--muted, 0 0% 96%))" />
 
-        {/* Original image, revealed by the mask */}
+        {/* Original image as preserved background (faded in quickly at the start) */}
+        <image
+          href={imageDataUrl}
+          x={0}
+          y={0}
+          width={vbW}
+          height={vbH}
+          preserveAspectRatio="xMidYMid slice"
+          opacity={Math.min(1, t * 6) * 0.35}
+        />
+
+        {/* Original image, revealed at full opacity by the mask */}
         <image
           href={imageDataUrl}
           x={0}
