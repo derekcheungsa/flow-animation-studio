@@ -261,6 +261,7 @@ export function ImageDiagramExport({ canvasRef, fileName, disabled, audioBlob, a
         const stopped = new Promise<void>((resolve) => { recorder.onstop = () => resolve(); });
 
         recorder.start(100);
+        const startTime = performance.now();
         if (audioCtx && audioSource) {
           if (audioCtx.state === "suspended") await audioCtx.resume();
           audioSource.start();
@@ -278,15 +279,19 @@ export function ImageDiagramExport({ canvasRef, fileName, disabled, audioBlob, a
           videoTrack.requestFrame?.();
           setProgress((f + 1) / totalFrames);
 
-          if (f < totalFrames - 1) {
-            await new Promise<void>((resolve) => {
-              setTimeout(resolve, frameDelayMs);
-            });
+          // Pace to wall clock: MediaRecorder captures real time, so sleep
+          // until the next frame's wall-clock target. If render was slower
+          // than the budget we proceed immediately rather than stretching
+          // the recording.
+          const nextTarget = startTime + (f + 1) * frameDelayMs;
+          const remaining = nextTarget - performance.now();
+          if (remaining > 0) {
+            await new Promise<void>((resolve) => setTimeout(resolve, remaining));
           }
         }
 
         await new Promise<void>((resolve) => {
-          setTimeout(resolve, Math.max(120, frameDelayMs * 2));
+          setTimeout(resolve, 120);
         });
 
         recorder.stop();
