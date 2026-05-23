@@ -278,11 +278,20 @@ export function ImageDiagramExport({ canvasRef, fileName, disabled, audioBlob, a
 
         if (audioBlob) {
           try {
-            toast.message("Adding audio…");
+            toast.message("Adding audio… (loading ffmpeg)");
             const { FFmpeg } = await import("@ffmpeg/ffmpeg");
-            const { fetchFile } = await import("@ffmpeg/util");
+            const { fetchFile, toBlobURL } = await import("@ffmpeg/util");
             const ffmpeg = new FFmpeg();
-            await ffmpeg.load();
+            ffmpeg.on("log", ({ message }) => console.log("[ffmpeg]", message));
+            ffmpeg.on("progress", ({ progress }) =>
+              setProgress(Math.min(0.99, progress))
+            );
+            const baseURL = "https://unpkg.com/@ffmpeg/core@0.12.6/dist/umd";
+            await ffmpeg.load({
+              coreURL: await toBlobURL(`${baseURL}/ffmpeg-core.js`, "text/javascript"),
+              wasmURL: await toBlobURL(`${baseURL}/ffmpeg-core.wasm`, "application/wasm"),
+            });
+            toast.message("Adding audio… (muxing)");
             await ffmpeg.writeFile("in.webm", await fetchFile(webmBlob));
             await ffmpeg.writeFile("in.mp3", await fetchFile(audioBlob));
             await ffmpeg.exec([
@@ -296,6 +305,7 @@ export function ImageDiagramExport({ canvasRef, fileName, disabled, audioBlob, a
             ]);
             const data = (await ffmpeg.readFile("out.mp4")) as Uint8Array;
             blob = new Blob([data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer], { type: "video/mp4" });
+
 
             ext = "mp4";
           } catch (e) {
@@ -315,8 +325,10 @@ export function ImageDiagramExport({ canvasRef, fileName, disabled, audioBlob, a
       const a = document.createElement("a");
       a.href = url;
       a.download = `${fileName.replace(/[^a-z0-9-_]+/gi, "-")}.${ext}`;
+      document.body.appendChild(a);
       a.click();
-      URL.revokeObjectURL(url);
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
       toast.success(`Exported as ${ext.toUpperCase()}`);
     } catch (e) {
       console.error("Export failed:", e);
