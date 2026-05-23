@@ -9,6 +9,8 @@ interface Props {
   className?: string;
   showControls?: boolean;
   animationKey?: string | number;
+  speed?: number;
+  onSpeedChange?: (s: number) => void;
 }
 
 const VB = 1000; // virtual viewBox width unit; height derived from aspect
