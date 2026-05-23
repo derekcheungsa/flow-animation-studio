@@ -392,6 +392,36 @@ export function AnimatedImageCanvas({
         })}
       </svg>
 
+      {scriptTimeline && scriptTimeline.segments.length > 0 && (
+        <div className="mt-3 space-y-2">
+          {activeSegment && (
+            <div className="px-4 py-2 rounded-lg bg-foreground/90 text-background text-sm text-center leading-snug">
+              {activeSegment.text}
+            </div>
+          )}
+          <div className="flex gap-0.5 h-1.5">
+            {scriptTimeline.segments.map((s, i) => {
+              const isActive = i === activeSegmentIdx;
+              const isPast = seconds * 1000 >= s.endMs;
+              return (
+                <button
+                  key={i}
+                  type="button"
+                  title={s.text}
+                  onClick={() => seekToMs(s.startMs)}
+                  style={{ flexGrow: Math.max(1, s.endMs - s.startMs) }}
+                  className={`rounded-full transition-colors ${
+                    isActive ? "bg-primary" : isPast ? "bg-primary/40" : "bg-border hover:bg-primary/30"
+                  }`}
+                />
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+
+
       {showControls && (
         <div className="flex flex-col gap-2 mt-3 text-xs text-muted-foreground">
           <div className="flex items-center gap-2">
