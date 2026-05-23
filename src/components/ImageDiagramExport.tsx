@@ -259,66 +259,78 @@ export function ImageDiagramExport({ canvasRef, fileName, disabled, audioBlob, a
         blob = new Blob([target.buffer], { type: "video/mp4" });
         ext = "mp4";
       } else {
-        const { default: WebMWriterCtor } = await import("webm-writer");
-        const WebMWriter = WebMWriterCtor as unknown as new (options: {
-          quality: number;
-          frameRate: number;
-          transparent: boolean;
-        }) => {
-          addFrame: (frame: HTMLCanvasElement) => void;
-          complete: () => Promise<Blob>;
-        };
-        const writer = new WebMWriter({ quality: 0.95, frameRate: fps, transparent: false });
-        for (let f = 0; f < totalFrames; f++) {
-          await renderFrame(f);
-          writer.addFrame(canvas);
-          setProgress((f + 1) / totalFrames);
-        }
-        const webmBlob = await writer.complete();
+        // Real-time MediaRecorder fallback: records canvas + audio together natively.
+        // No ffmpeg/WASM needed — produces a WebM with audio embedded.
+        const stream = (canvas as HTMLCanvasElement).captureStream(fps) as MediaStream;
 
+        let audioCtx: AudioContext | null = null;
+        let audioSource: AudioBufferSourceNode | null = null;
         if (audioBlob) {
           try {
-            toast.message("Adding audio… (loading ffmpeg)");
-            const { FFmpeg } = await import("@ffmpeg/ffmpeg");
-            const { fetchFile, toBlobURL } = await import("@ffmpeg/util");
-            const ffmpeg = new FFmpeg();
-            ffmpeg.on("log", ({ message }) => console.log("[ffmpeg]", message));
-            ffmpeg.on("progress", ({ progress }) =>
-              setProgress(Math.min(0.99, progress))
-            );
-            const baseURL = "https://unpkg.com/@ffmpeg/core@0.12.6/dist/umd";
-            await ffmpeg.load({
-              coreURL: await toBlobURL(`${baseURL}/ffmpeg-core.js`, "text/javascript"),
-              wasmURL: await toBlobURL(`${baseURL}/ffmpeg-core.wasm`, "application/wasm"),
-            });
-            toast.message("Adding audio… (muxing)");
-            await ffmpeg.writeFile("in.webm", await fetchFile(webmBlob));
-            await ffmpeg.writeFile("in.mp3", await fetchFile(audioBlob));
-            await ffmpeg.exec([
-              "-i", "in.webm",
-              "-i", "in.mp3",
-              "-c:v", "copy",
-              "-c:a", "aac",
-              "-b:a", "128k",
-              "-shortest",
-              "out.mp4",
-            ]);
-            const data = (await ffmpeg.readFile("out.mp4")) as Uint8Array;
-            blob = new Blob([data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer], { type: "video/mp4" });
-
-
-            ext = "mp4";
+            audioCtx = new AudioContext();
+            const ab = await audioBlob.arrayBuffer();
+            const decoded = await audioCtx.decodeAudioData(ab.slice(0));
+            const dest = audioCtx.createMediaStreamDestination();
+            audioSource = audioCtx.createBufferSource();
+            audioSource.buffer = decoded;
+            audioSource.connect(dest);
+            dest.stream.getAudioTracks().forEach((t) => stream.addTrack(t));
           } catch (e) {
-            console.error("ffmpeg mux failed:", e);
-            toast.message("Audio mux failed — exporting video only");
-            blob = webmBlob;
-            ext = "webm";
+            console.error("Audio attach failed:", e);
+            toast.message("Couldn't attach narration audio — exporting video only");
           }
-        } else {
-          blob = webmBlob;
-          ext = "webm";
         }
+
+        const candidates = [
+          "video/webm;codecs=vp9,opus",
+          "video/webm;codecs=vp8,opus",
+          "video/webm",
+        ];
+        const mimeType =
+          candidates.find(
+            (m) => typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported(m)
+          ) ?? "video/webm";
+
+        const recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 6_000_000 });
+        const chunks: Blob[] = [];
+        recorder.ondataavailable = (e) => { if (e.data.size > 0) chunks.push(e.data); };
+        const stopped = new Promise<void>((resolve) => { recorder.onstop = () => resolve(); });
+
+        recorder.start(100);
+        if (audioCtx && audioSource) {
+          if (audioCtx.state === "suspended") await audioCtx.resume();
+          audioSource.start();
+        }
+
+        const startMs = performance.now();
+        const durationMs = totalSeconds * 1000;
+        await new Promise<void>((resolve) => {
+          const tick = async () => {
+            const elapsed = performance.now() - startMs;
+            if (elapsed >= durationMs) { resolve(); return; }
+            const seconds = Math.min(visualDuration, elapsed / 1000);
+            handle.setSeconds(seconds);
+            const svgStr = serializeSvg(svg, drawW, drawH);
+            const img = await svgToImage(svgStr);
+            ctx.fillStyle = "#fafafa";
+            ctx.fillRect(0, 0, outW, outH);
+            ctx.drawImage(img, drawX, drawY, drawW, drawH);
+            setProgress(Math.min(0.99, elapsed / durationMs));
+            requestAnimationFrame(tick);
+          };
+          requestAnimationFrame(tick);
+        });
+
+        recorder.stop();
+        await stopped;
+        try { audioSource?.stop(); } catch {}
+        try { await audioCtx?.close(); } catch {}
+        setProgress(1);
+
+        blob = new Blob(chunks, { type: mimeType });
+        ext = "webm";
       }
+
 
 
       const url = URL.createObjectURL(blob);
