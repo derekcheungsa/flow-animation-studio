@@ -50,7 +50,9 @@ export function AnimatedImageCanvas({
   animationKey,
   speed: speedProp,
   onSpeedChange,
+  scriptTimeline,
 }: Props) {
+
   const [imgSize, setImgSize] = useState<{ w: number; h: number } | null>(null);
   const [t, setT] = useState(0);
   const [playing, setPlaying] = useState(true);
