@@ -221,9 +221,11 @@ export function ImageDiagramExport({ canvasRef, fileName, disabled, audioBlob, a
         blob = new Blob([target.buffer], { type: "video/mp4" });
         ext = "mp4";
       } else {
-        // Real-time MediaRecorder fallback: records canvas + audio together natively.
-        // No ffmpeg/WASM needed — produces a WebM with audio embedded.
+        // Deterministic MediaRecorder fallback: render every frame at a fixed
+        // export step so short reveal windows can't be skipped when rasterizing
+        // a complex SVG frame takes longer than 1/fps.
         const stream = (canvas as HTMLCanvasElement).captureStream(fps) as MediaStream;
+        const videoTrack = stream.getVideoTracks()[0] as MediaStreamTrack & { requestFrame?: () => void };
 
         let audioCtx: AudioContext | null = null;
         let audioSource: AudioBufferSourceNode | null = null;
@@ -264,18 +266,27 @@ export function ImageDiagramExport({ canvasRef, fileName, disabled, audioBlob, a
           audioSource.start();
         }
 
-        const startMs = performance.now();
-        const durationMs = totalSeconds * 1000;
+        const frameDelayMs = 1000 / fps;
+        for (let f = 0; f < totalFrames; f++) {
+          const seconds = Math.min(visualDuration, f / fps);
+          await handle.renderFrameToCanvas(ctx, {
+            width: outW,
+            height: outH,
+            seconds,
+            backgroundFill: "#fafafa",
+          });
+          videoTrack.requestFrame?.();
+          setProgress((f + 1) / totalFrames);
+
+          if (f < totalFrames - 1) {
+            await new Promise<void>((resolve) => {
+              setTimeout(resolve, frameDelayMs);
+            });
+          }
+        }
+
         await new Promise<void>((resolve) => {
-          const tick = async () => {
-            const elapsed = performance.now() - startMs;
-            if (elapsed >= durationMs) { resolve(); return; }
-            const seconds = Math.min(visualDuration, elapsed / 1000);
-            await handle.renderFrameToCanvas(ctx, { width: outW, height: outH, seconds, backgroundFill: "#fafafa" });
-            setProgress(Math.min(0.99, elapsed / durationMs));
-            requestAnimationFrame(tick);
-          };
-          requestAnimationFrame(tick);
+          setTimeout(resolve, Math.max(120, frameDelayMs * 2));
         });
 
         recorder.stop();
