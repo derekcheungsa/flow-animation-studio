@@ -288,102 +288,40 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
         preserveAspectRatio="xMidYMid meet"
       >
         <defs>
-          <mask id={maskId}>
-            <rect x={0} y={0} width={vbW} height={vbH} fill="black" />
-            {diagram.nodes.map((n) => {
-              const win = timeline.nodeWindows.get(n.id);
-              if (!win) return null;
-              const p = windowProgress(seconds, win.start, win.end);
-              if (p <= 0) return null;
-              const cx = (n.bbox.x + n.bbox.w / 2) * vbW;
-              const cy = (n.bbox.y + n.bbox.h / 2) * vbH;
-              const fullW = n.bbox.w * vbW;
-              const fullH = n.bbox.h * vbH;
-              const x0 = n.bbox.x * vbW;
-              const y0 = n.bbox.y * vbH;
+          {diagram.nodes.map((n) => {
+            const win = timeline.nodeWindows.get(n.id);
+            if (!win) return null;
+            const p = windowProgress(seconds, win.start, win.end);
+            if (p <= 0) return null;
+            const cx = (n.bbox.x + n.bbox.w / 2) * vbW;
+            const cy = (n.bbox.y + n.bbox.h / 2) * vbH;
+            const fullW = n.bbox.w * vbW;
+            const fullH = n.bbox.h * vbH;
+            const x0 = n.bbox.x * vbW;
+            const y0 = n.bbox.y * vbH;
 
-              if (revealStyle === "fade") {
-                return (
-                  <rect
-                    key={n.id}
-                    x={x0}
-                    y={y0}
-                    width={fullW}
-                    height={fullH}
-                    rx={Math.min(fullW, fullH) * 0.08}
-                    fill="white"
-                    opacity={p}
-                  />
-                );
-              }
-              if (revealStyle === "sweep") {
-                return (
-                  <rect
-                    key={n.id}
-                    x={x0}
-                    y={y0}
-                    width={fullW * p}
-                    height={fullH}
-                    rx={Math.min(fullW, fullH) * 0.08}
-                    fill="white"
-                  />
-                );
-              }
-              if (revealStyle === "pop") {
-                const s = Math.max(0, easeOutBack(p));
-                const w = fullW * s;
-                const h = fullH * s;
-                return (
-                  <rect
-                    key={n.id}
-                    x={cx - w / 2}
-                    y={cy - h / 2}
-                    width={w}
-                    height={h}
-                    rx={Math.min(Math.abs(w), Math.abs(h)) * 0.08}
-                    fill="white"
-                    opacity={Math.min(1, p * 2)}
-                  />
-                );
-              }
-              // grow (default)
-              const w = fullW * p;
-              const h = fullH * p;
-              return (
-                <rect
-                  key={n.id}
-                  x={cx - w / 2}
-                  y={cy - h / 2}
-                  width={w}
-                  height={h}
-                  rx={Math.min(w, h) * 0.08}
-                  fill="white"
-                  opacity={p}
-                />
-              );
-            })}
-            {diagram.edges.map((e) => {
-              const win = timeline.edgeWindows.get(e.id);
-              if (!win) return null;
-              const p = windowProgress(seconds, win.start, win.end);
-              if (p <= 0) return null;
-              const len = polylineLength(e.points, vbW, vbH);
-              const d = polylineD(e.points, vbW, vbH);
-              return (
-                <path
-                  key={`m-${e.id}`}
-                  d={d}
-                  fill="none"
-                  stroke="white"
-                  strokeWidth={Math.max(18, vbH * 0.04)}
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeDasharray={len}
-                  strokeDashoffset={len * (1 - p)}
-                />
-              );
-            })}
-          </mask>
+            let rx = 0, ry = 0, rw = fullW, rh = fullH, rr = Math.min(fullW, fullH) * 0.08;
+            if (revealStyle === "fade") {
+              rx = x0; ry = y0;
+            } else if (revealStyle === "sweep") {
+              rx = x0; ry = y0; rw = fullW * p;
+            } else if (revealStyle === "pop") {
+              const s = Math.max(0, easeOutBack(p));
+              rw = fullW * s; rh = fullH * s;
+              rx = cx - rw / 2; ry = cy - rh / 2;
+              rr = Math.min(Math.abs(rw), Math.abs(rh)) * 0.08;
+            } else {
+              // grow
+              rw = fullW * p; rh = fullH * p;
+              rx = cx - rw / 2; ry = cy - rh / 2;
+              rr = Math.min(rw, rh) * 0.08;
+            }
+            return (
+              <clipPath key={n.id} id={`${clipPrefix}-${n.id}`}>
+                <rect x={rx} y={ry} width={Math.max(0, rw)} height={Math.max(0, rh)} rx={rr} ry={rr} />
+              </clipPath>
+            );
+          })}
 
           <marker
             id={arrowId}
@@ -412,15 +350,27 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
           opacity={bgOpacity}
         />
 
-        <image
-          href={imageDataUrl}
-          x={0}
-          y={0}
-          width={vbW}
-          height={vbH}
-          preserveAspectRatio="xMidYMid slice"
-          mask={`url(#${maskId})`}
-        />
+        {diagram.nodes.map((n) => {
+          const win = timeline.nodeWindows.get(n.id);
+          if (!win) return null;
+          const p = windowProgress(seconds, win.start, win.end);
+          if (p <= 0) return null;
+          // For fade we want partial opacity; other styles fully reveal but the clip shape grows.
+          const opacity = revealStyle === "fade" ? p : revealStyle === "pop" ? Math.min(1, p * 2) : 1;
+          return (
+            <image
+              key={`r-${n.id}`}
+              href={imageDataUrl}
+              x={0}
+              y={0}
+              width={vbW}
+              height={vbH}
+              preserveAspectRatio="xMidYMid slice"
+              clipPath={`url(#${clipPrefix}-${n.id})`}
+              opacity={opacity}
+            />
+          );
+        })}
 
 
         {diagram.edges.map((e) => {
