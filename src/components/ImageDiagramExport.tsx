@@ -15,14 +15,12 @@ const DIMENSIONS: Record<Exclude<AspectKey, "source">, { w: number; h: number }>
   "1:1": { w: 1080, h: 1080 },
 };
 
-// Serialize an SVG element into a self-contained string with explicit width/height.
 function serializeSvg(svg: SVGSVGElement, w: number, h: number): string {
   const clone = svg.cloneNode(true) as SVGSVGElement;
   clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
   clone.setAttribute("xmlns:xlink", "http://www.w3.org/1999/xlink");
   clone.setAttribute("width", String(w));
   clone.setAttribute("height", String(h));
-  // Ensure <image href> also has xlink:href for broader compat when loaded via <img>.
   clone.querySelectorAll("image").forEach((img) => {
     const href = img.getAttribute("href");
     if (href && !img.getAttribute("xlink:href")) {
@@ -31,7 +29,6 @@ function serializeSvg(svg: SVGSVGElement, w: number, h: number): string {
   });
   return new XMLSerializer().serializeToString(clone);
 }
-
 
 function svgToImage(svgStr: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -42,6 +39,27 @@ function svgToImage(svgStr: string): Promise<HTMLImageElement> {
     img.onerror = (e) => { URL.revokeObjectURL(url); reject(e); };
     img.src = url;
   });
+}
+
+// Ensure dimensions are even (required by H.264).
+function evenize(n: number): number {
+  return n % 2 === 0 ? n : n - 1;
+}
+
+async function canWebCodecsH264(w: number, h: number, fps: number): Promise<boolean> {
+  if (typeof VideoEncoder === "undefined") return false;
+  try {
+    const res = await VideoEncoder.isConfigSupported({
+      codec: "avc1.42E01F",
+      width: w,
+      height: h,
+      framerate: fps,
+      bitrate: 6_000_000,
+    });
+    return !!res.supported;
+  } catch {
+    return false;
+  }
 }
 
 export function ImageDiagramExport({ canvasRef, fileName, disabled }: Props) {
@@ -58,7 +76,6 @@ export function ImageDiagramExport({ canvasRef, fileName, disabled }: Props) {
     try {
       handle.pause();
 
-      // Determine output dimensions
       const vb = svg.viewBox.baseVal;
       let outW: number, outH: number;
       if (aspect === "source") {
@@ -68,13 +85,14 @@ export function ImageDiagramExport({ canvasRef, fileName, disabled }: Props) {
       } else {
         ({ w: outW, h: outH } = DIMENSIONS[aspect]);
       }
+      outW = evenize(outW);
+      outH = evenize(outH);
 
       const canvas = document.createElement("canvas");
       canvas.width = outW;
       canvas.height = outH;
-      const ctx = canvas.getContext("2d")!;
+      const ctx = canvas.getContext("2d", { alpha: false })!;
 
-      // Fit svg viewBox into output (letterbox)
       const svgW = vb.width, svgH = vb.height;
       const scale = Math.min(outW / svgW, outH / svgH);
       const drawW = svgW * scale;
@@ -82,50 +100,99 @@ export function ImageDiagramExport({ canvasRef, fileName, disabled }: Props) {
       const drawX = (outW - drawW) / 2;
       const drawY = (outH - drawH) / 2;
 
-      const fps = 30;
+      const fps = 24;
       const duration = handle.getDuration();
       const holdMs = 1200;
       const totalFrames = Math.ceil(duration * fps) + Math.ceil((holdMs / 1000) * fps);
-      const { default: WebMWriterCtor } = await import("webm-writer");
-      const WebMWriter = WebMWriterCtor as unknown as new (options: {
-        quality: number;
-        frameRate: number;
-        transparent: boolean;
-      }) => {
-        addFrame: (frame: HTMLCanvasElement) => void;
-        complete: () => Promise<Blob>;
-      };
-      const writer = new WebMWriter({
-        quality: 0.95,
-        frameRate: fps,
-        transparent: false,
-      });
 
-      for (let f = 0; f < totalFrames; f++) {
+      const useWebCodecs = await canWebCodecsH264(outW, outH, fps);
+
+      const renderFrame = async (f: number) => {
         const seconds = Math.min(duration, f / fps);
         handle.setSeconds(seconds);
         await new Promise((r) => requestAnimationFrame(() => r(null)));
-        await new Promise((r) => requestAnimationFrame(() => r(null)));
-
         const svgStr = serializeSvg(svg, drawW, drawH);
         const img = await svgToImage(svgStr);
-
         ctx.fillStyle = "#fafafa";
         ctx.fillRect(0, 0, outW, outH);
         ctx.drawImage(img, drawX, drawY, drawW, drawH);
-        writer.addFrame(canvas);
-        setProgress((f + 1) / totalFrames);
-      }
+      };
 
-      const blob = await writer.complete();
+      let blob: Blob;
+      let ext: "mp4" | "webm";
+
+      if (useWebCodecs) {
+        const { Muxer, ArrayBufferTarget } = await import("mp4-muxer");
+        const target = new ArrayBufferTarget();
+        const muxer = new Muxer({
+          target,
+          video: { codec: "avc", width: outW, height: outH, frameRate: fps },
+          fastStart: "in-memory",
+        });
+        const encoder = new VideoEncoder({
+          output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
+          error: (e) => { throw e; },
+        });
+        encoder.configure({
+          codec: "avc1.42E01F",
+          width: outW,
+          height: outH,
+          framerate: fps,
+          bitrate: 6_000_000,
+        });
+
+        const usPerFrame = 1_000_000 / fps;
+        for (let f = 0; f < totalFrames; f++) {
+          await renderFrame(f);
+          const frame = new VideoFrame(canvas, {
+            timestamp: Math.round(f * usPerFrame),
+            duration: Math.round(usPerFrame),
+          });
+          encoder.encode(frame, { keyFrame: f % (fps * 2) === 0 });
+          frame.close();
+          setProgress((f + 1) / totalFrames);
+          // Backpressure: don't queue more than ~30 frames ahead.
+          if (encoder.encodeQueueSize > 30) {
+            await new Promise<void>((r) => {
+              const wait = () => encoder.encodeQueueSize > 10
+                ? setTimeout(wait, 5)
+                : r();
+              wait();
+            });
+          }
+        }
+        await encoder.flush();
+        encoder.close();
+        muxer.finalize();
+        blob = new Blob([target.buffer], { type: "video/mp4" });
+        ext = "mp4";
+      } else {
+        const { default: WebMWriterCtor } = await import("webm-writer");
+        const WebMWriter = WebMWriterCtor as unknown as new (options: {
+          quality: number;
+          frameRate: number;
+          transparent: boolean;
+        }) => {
+          addFrame: (frame: HTMLCanvasElement) => void;
+          complete: () => Promise<Blob>;
+        };
+        const writer = new WebMWriter({ quality: 0.95, frameRate: fps, transparent: false });
+        for (let f = 0; f < totalFrames; f++) {
+          await renderFrame(f);
+          writer.addFrame(canvas);
+          setProgress((f + 1) / totalFrames);
+        }
+        blob = await writer.complete();
+        ext = "webm";
+      }
 
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `${fileName.replace(/[^a-z0-9-_]+/gi, "-")}.webm`;
+      a.download = `${fileName.replace(/[^a-z0-9-_]+/gi, "-")}.${ext}`;
       a.click();
       URL.revokeObjectURL(url);
-      toast.success("Exported as WEBM");
+      toast.success(`Exported as ${ext.toUpperCase()}`);
     } catch (e) {
       console.error("Export failed:", e);
       toast.error(`Export failed: ${(e as Error)?.message ?? "unknown"}`);
