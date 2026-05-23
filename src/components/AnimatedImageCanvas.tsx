@@ -1,4 +1,5 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { windowProgress } from "@/lib/flowchart/layout";
 import type { ImageDiagram, ScriptTimeline } from "@/lib/flowchart/image-diagram";
 
