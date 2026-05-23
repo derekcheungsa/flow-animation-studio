@@ -2,6 +2,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { windowProgress } from "@/lib/flowchart/layout";
 import type { ImageDiagram } from "@/lib/flowchart/image-diagram";
 
+type RevealStyle = "grow" | "fade" | "sweep" | "pop";
+type RevealOrder = "sequential" | "all" | "top-down" | "random";
+
 interface Props {
   imageDataUrl: string;
   diagram: ImageDiagram;
@@ -13,7 +16,7 @@ interface Props {
   onSpeedChange?: (s: number) => void;
 }
 
-const VB = 1000; // virtual viewBox width unit; height derived from aspect
+const VB = 1000;
 
 function polylineLength(pts: { x: number; y: number }[], w: number, h: number) {
   let len = 0;
@@ -28,6 +31,12 @@ function polylineD(pts: { x: number; y: number }[], w: number, h: number) {
   let d = `M ${pts[0].x * w} ${pts[0].y * h}`;
   for (let i = 1; i < pts.length; i++) d += ` L ${pts[i].x * w} ${pts[i].y * h}`;
   return d;
+}
+
+// Ease for pop overshoot
+function easeOutBack(p: number) {
+  const c = 1.70158;
+  return 1 + (c + 1) * Math.pow(p - 1, 3) + c * Math.pow(p - 1, 2);
 }
 
 export function AnimatedImageCanvas({
@@ -51,26 +60,81 @@ export function AnimatedImageCanvas({
     if (onSpeedChange) onSpeedChange(clamped);
     else setSpeedInternal(clamped);
   };
+
+  // Animation knobs
+  const [revealStyle, setRevealStyle] = useState<RevealStyle>("grow");
+  const [revealOrder, setRevealOrder] = useState<RevealOrder>("sequential");
+  const [nodeDur, setNodeDur] = useState(0.45);
+  const [edgeDur, setEdgeDur] = useState(0.8);
+  const [gap, setGap] = useState(0.15);
+  const [endPause, setEndPause] = useState(1.5);
+  const [arrowColor, setArrowColor] = useState("#3b82f6");
+  const [arrowWidth, setArrowWidth] = useState(1); // 1 = default
+  const [arrowDashed, setArrowDashed] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
   const rafRef = useRef<number>(0);
   const startRef = useRef<number>(0);
 
-  // Load image to get real aspect ratio
   useEffect(() => {
     const img = new Image();
     img.onload = () => setImgSize({ w: img.naturalWidth, h: img.naturalHeight });
     img.src = imageDataUrl;
   }, [imageDataUrl]);
 
-  // Compute timeline
+  // Compute timeline based on reveal order
   const timeline = useMemo(() => {
-    const nodeDur = 0.45;
-    const edgeDur = 0.8;
-    const gap = 0.15;
     const nodeWindows = new Map<string, { start: number; end: number }>();
     const edgeWindows = new Map<string, { start: number; end: number }>();
-    let cursor = 0.2;
 
-    // Order: walk edges in input order. Reveal "from" node, then edge, then "to" node.
+    if (revealOrder === "all") {
+      const start = 0.2;
+      const end = start + Math.max(nodeDur, edgeDur);
+      for (const n of diagram.nodes) nodeWindows.set(n.id, { start, end: start + nodeDur });
+      for (const e of diagram.edges) edgeWindows.set(e.id, { start, end });
+      return { nodeWindows, edgeWindows, duration: end + 0.3 };
+    }
+
+    if (revealOrder === "top-down") {
+      const sortedNodes = [...diagram.nodes].sort(
+        (a, b) => a.bbox.y + a.bbox.h / 2 - (b.bbox.y + b.bbox.h / 2)
+      );
+      let cursor = 0.2;
+      for (const n of sortedNodes) {
+        nodeWindows.set(n.id, { start: cursor, end: cursor + nodeDur });
+        cursor += nodeDur + gap;
+      }
+      // Edges follow once both endpoints are revealed
+      for (const e of diagram.edges) {
+        const a = nodeWindows.get(e.from)?.end ?? 0;
+        const b = nodeWindows.get(e.to)?.end ?? 0;
+        const start = Math.max(a, b);
+        edgeWindows.set(e.id, { start, end: start + edgeDur });
+        cursor = Math.max(cursor, start + edgeDur + gap);
+      }
+      return { nodeWindows, edgeWindows, duration: Math.max(cursor, 1) };
+    }
+
+    if (revealOrder === "random") {
+      const shuffled = [...diagram.nodes].sort(() => Math.random() - 0.5);
+      let cursor = 0.2;
+      for (const n of shuffled) {
+        nodeWindows.set(n.id, { start: cursor, end: cursor + nodeDur });
+        cursor += nodeDur * 0.4 + gap; // overlap a bit
+      }
+      const shuffledEdges = [...diagram.edges].sort(() => Math.random() - 0.5);
+      for (const e of shuffledEdges) {
+        const a = nodeWindows.get(e.from)?.end ?? 0;
+        const b = nodeWindows.get(e.to)?.end ?? 0;
+        const start = Math.max(a, b);
+        edgeWindows.set(e.id, { start, end: start + edgeDur });
+        cursor = Math.max(cursor, start + edgeDur + gap);
+      }
+      return { nodeWindows, edgeWindows, duration: Math.max(cursor, 1) };
+    }
+
+    // sequential (default): walk edges, reveal from→edge→to
+    let cursor = 0.2;
     const revealed = new Set<string>();
     const placeNode = (id: string) => {
       if (revealed.has(id)) return;
@@ -78,24 +142,21 @@ export function AnimatedImageCanvas({
       nodeWindows.set(id, { start: cursor, end: cursor + nodeDur });
       cursor += nodeDur + gap;
     };
-
     for (const e of diagram.edges) {
       placeNode(e.from);
       edgeWindows.set(e.id, { start: cursor, end: cursor + edgeDur });
       cursor += edgeDur + gap;
       placeNode(e.to);
     }
-    // Any orphan nodes
     for (const n of diagram.nodes) placeNode(n.id);
-
     return { nodeWindows, edgeWindows, duration: Math.max(cursor, 1) };
-  }, [diagram]);
+  }, [diagram, revealOrder, nodeDur, edgeDur, gap]);
 
   useEffect(() => {
     startRef.current = 0;
     setT(0);
     setPlaying(true);
-  }, [animationKey, diagram]);
+  }, [animationKey, diagram, revealOrder]);
 
   useEffect(() => {
     if (!playing) return;
@@ -104,7 +165,7 @@ export function AnimatedImageCanvas({
       if (cancelled) return;
       if (!startRef.current) startRef.current = now;
       const elapsed = ((now - startRef.current) / 1000) * speed;
-      const cycle = timeline.duration + 1.5;
+      const cycle = timeline.duration + endPause;
       const cycleT = loop ? elapsed % cycle : Math.min(elapsed, timeline.duration);
       setT(Math.min(1, cycleT / timeline.duration));
       if (loop || cycleT < timeline.duration) {
@@ -116,13 +177,15 @@ export function AnimatedImageCanvas({
       cancelled = true;
       cancelAnimationFrame(rafRef.current);
     };
-  }, [timeline, loop, playing, speed]);
+  }, [timeline, loop, playing, speed, endPause]);
 
   const seconds = t * timeline.duration;
   const aspect = imgSize ? imgSize.h / imgSize.w : 0.6;
   const vbW = VB;
   const vbH = VB * aspect;
   const maskId = `reveal-${animationKey ?? "x"}`;
+  const arrowId = `arr-${animationKey ?? "x"}`;
+  const baseStrokeW = Math.max(2.5, vbH * 0.006) * arrowWidth;
 
   return (
     <div className={className}>
@@ -143,7 +206,54 @@ export function AnimatedImageCanvas({
               const cy = (n.bbox.y + n.bbox.h / 2) * vbH;
               const fullW = n.bbox.w * vbW;
               const fullH = n.bbox.h * vbH;
-              // Grow from center
+              const x0 = n.bbox.x * vbW;
+              const y0 = n.bbox.y * vbH;
+
+              if (revealStyle === "fade") {
+                return (
+                  <rect
+                    key={n.id}
+                    x={x0}
+                    y={y0}
+                    width={fullW}
+                    height={fullH}
+                    rx={Math.min(fullW, fullH) * 0.08}
+                    fill="white"
+                    opacity={p}
+                  />
+                );
+              }
+              if (revealStyle === "sweep") {
+                return (
+                  <rect
+                    key={n.id}
+                    x={x0}
+                    y={y0}
+                    width={fullW * p}
+                    height={fullH}
+                    rx={Math.min(fullW, fullH) * 0.08}
+                    fill="white"
+                  />
+                );
+              }
+              if (revealStyle === "pop") {
+                const s = Math.max(0, easeOutBack(p));
+                const w = fullW * s;
+                const h = fullH * s;
+                return (
+                  <rect
+                    key={n.id}
+                    x={cx - w / 2}
+                    y={cy - h / 2}
+                    width={w}
+                    height={h}
+                    rx={Math.min(Math.abs(w), Math.abs(h)) * 0.08}
+                    fill="white"
+                    opacity={Math.min(1, p * 2)}
+                  />
+                );
+              }
+              // grow (default)
               const w = fullW * p;
               const h = fullH * p;
               return (
@@ -159,7 +269,6 @@ export function AnimatedImageCanvas({
                 />
               );
             })}
-            {/* Also reveal a thin band along edges so the original arrow shows through */}
             {diagram.edges.map((e) => {
               const win = timeline.edgeWindows.get(e.id);
               if (!win) return null;
@@ -184,7 +293,7 @@ export function AnimatedImageCanvas({
           </mask>
 
           <marker
-            id={`arr-${animationKey ?? "x"}`}
+            id={arrowId}
             viewBox="0 0 10 10"
             refX="8"
             refY="5"
@@ -192,14 +301,12 @@ export function AnimatedImageCanvas({
             markerHeight="5"
             orient="auto-start-reverse"
           >
-            <path d="M 0 0 L 10 5 L 0 10 z" fill="hsl(var(--primary, 220 90% 56%))" />
+            <path d="M 0 0 L 10 5 L 0 10 z" fill={arrowColor} />
           </marker>
         </defs>
 
-        {/* Faint base so the page doesn't flash empty */}
         <rect x={0} y={0} width={vbW} height={vbH} fill="hsl(var(--muted, 0 0% 96%))" />
 
-        {/* Original image as preserved background (faded in quickly at the start) */}
         <image
           href={imageDataUrl}
           x={0}
@@ -210,7 +317,6 @@ export function AnimatedImageCanvas({
           opacity={Math.min(1, t * 6) * bgOpacity}
         />
 
-        {/* Original image, revealed at full opacity by the mask */}
         <image
           href={imageDataUrl}
           x={0}
@@ -221,7 +327,6 @@ export function AnimatedImageCanvas({
           mask={`url(#${maskId})`}
         />
 
-        {/* Accent stroke traced over each arrow */}
         {diagram.edges.map((e) => {
           const win = timeline.edgeWindows.get(e.id);
           if (!win) return null;
@@ -230,19 +335,20 @@ export function AnimatedImageCanvas({
           const len = polylineLength(e.points, vbW, vbH);
           const d = polylineD(e.points, vbW, vbH);
           const complete = p >= 0.98;
+          const dash = arrowDashed ? `${baseStrokeW * 4} ${baseStrokeW * 3}` : `${len}`;
           return (
             <path
               key={`s-${e.id}`}
               d={d}
               fill="none"
-              stroke="hsl(var(--primary, 220 90% 56%))"
-              strokeOpacity={0.85}
-              strokeWidth={Math.max(2.5, vbH * 0.006)}
+              stroke={arrowColor}
+              strokeOpacity={0.9}
+              strokeWidth={baseStrokeW}
               strokeLinecap="round"
               strokeLinejoin="round"
-              strokeDasharray={len}
-              strokeDashoffset={len * (1 - p)}
-              markerEnd={complete ? `url(#arr-${animationKey ?? "x"})` : undefined}
+              strokeDasharray={dash}
+              strokeDashoffset={arrowDashed ? 0 : len * (1 - p)}
+              markerEnd={complete ? `url(#${arrowId})` : undefined}
             />
           );
         })}
@@ -252,11 +358,7 @@ export function AnimatedImageCanvas({
         <div className="flex flex-col gap-2 mt-3 text-xs text-muted-foreground">
           <div className="flex items-center gap-2">
             <button
-              onClick={() => {
-                startRef.current = 0;
-                setT(0);
-                setPlaying(true);
-              }}
+              onClick={() => { startRef.current = 0; setT(0); setPlaying(true); }}
               className="px-2 py-1 rounded border border-border hover:bg-accent"
             >
               Restart
@@ -267,42 +369,107 @@ export function AnimatedImageCanvas({
             >
               {playing ? "Pause" : "Play"}
             </button>
+            <button
+              onClick={() => setSettingsOpen((s) => !s)}
+              className="px-2 py-1 rounded border border-border hover:bg-accent"
+            >
+              {settingsOpen ? "Hide settings" : "Customize"}
+            </button>
             <span className="ml-auto">
               {seconds.toFixed(1)}s / {timeline.duration.toFixed(1)}s
             </span>
           </div>
+
           <div className="flex items-center gap-3">
-            <label htmlFor="bg-opacity" className="whitespace-nowrap">
-              Background opacity
-            </label>
-            <input
-              id="bg-opacity"
-              type="range"
-              min={0}
-              max={1}
-              step={0.05}
-              value={bgOpacity}
-              onChange={(e) => setBgOpacity(parseFloat(e.target.value))}
-              className="flex-1 accent-primary h-1.5"
-            />
-            <span className="w-8 text-right">{(bgOpacity * 100).toFixed(0)}%</span>
-          </div>
-          <div className="flex items-center gap-3">
-            <label htmlFor="anim-speed" className="whitespace-nowrap">
-              Speed
-            </label>
-            <input
-              id="anim-speed"
-              type="range"
-              min={0.25}
-              max={3}
-              step={0.05}
-              value={speed}
+            <label className="whitespace-nowrap w-32">Speed</label>
+            <input type="range" min={0.25} max={3} step={0.05} value={speed}
               onChange={(e) => setSpeed(parseFloat(e.target.value))}
-              className="flex-1 accent-primary h-1.5"
-            />
+              className="flex-1 accent-primary h-1.5" />
             <span className="w-10 text-right">{speed.toFixed(2)}×</span>
           </div>
+          <div className="flex items-center gap-3">
+            <label className="whitespace-nowrap w-32">Background opacity</label>
+            <input type="range" min={0} max={1} step={0.05} value={bgOpacity}
+              onChange={(e) => setBgOpacity(parseFloat(e.target.value))}
+              className="flex-1 accent-primary h-1.5" />
+            <span className="w-10 text-right">{(bgOpacity * 100).toFixed(0)}%</span>
+          </div>
+
+          {settingsOpen && (
+            <div className="mt-2 p-3 rounded-lg border border-border bg-card grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="flex items-center gap-2">
+                <label className="w-28">Reveal style</label>
+                <select value={revealStyle} onChange={(e) => setRevealStyle(e.target.value as RevealStyle)}
+                  className="flex-1 bg-background border border-border rounded px-2 py-1">
+                  <option value="grow">Grow from center</option>
+                  <option value="fade">Fade in</option>
+                  <option value="sweep">Sweep left→right</option>
+                  <option value="pop">Pop (overshoot)</option>
+                </select>
+              </div>
+              <div className="flex items-center gap-2">
+                <label className="w-28">Reveal order</label>
+                <select value={revealOrder} onChange={(e) => setRevealOrder(e.target.value as RevealOrder)}
+                  className="flex-1 bg-background border border-border rounded px-2 py-1">
+                  <option value="sequential">Sequential (follow arrows)</option>
+                  <option value="all">All at once</option>
+                  <option value="top-down">Top to bottom</option>
+                  <option value="random">Random</option>
+                </select>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <label className="w-28">Node duration</label>
+                <input type="range" min={0.1} max={2} step={0.05} value={nodeDur}
+                  onChange={(e) => setNodeDur(parseFloat(e.target.value))}
+                  className="flex-1 accent-primary h-1.5" />
+                <span className="w-10 text-right">{nodeDur.toFixed(2)}s</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <label className="w-28">Edge duration</label>
+                <input type="range" min={0.1} max={3} step={0.05} value={edgeDur}
+                  onChange={(e) => setEdgeDur(parseFloat(e.target.value))}
+                  className="flex-1 accent-primary h-1.5" />
+                <span className="w-10 text-right">{edgeDur.toFixed(2)}s</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <label className="w-28">Step gap</label>
+                <input type="range" min={0} max={1} step={0.05} value={gap}
+                  onChange={(e) => setGap(parseFloat(e.target.value))}
+                  className="flex-1 accent-primary h-1.5" />
+                <span className="w-10 text-right">{gap.toFixed(2)}s</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <label className="w-28">Loop pause</label>
+                <input type="range" min={0} max={5} step={0.1} value={endPause}
+                  onChange={(e) => setEndPause(parseFloat(e.target.value))}
+                  className="flex-1 accent-primary h-1.5" />
+                <span className="w-10 text-right">{endPause.toFixed(1)}s</span>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <label className="w-28">Arrow color</label>
+                <input type="color" value={arrowColor}
+                  onChange={(e) => setArrowColor(e.target.value)}
+                  className="h-7 w-12 rounded border border-border bg-background" />
+                <span className="flex-1" />
+              </div>
+              <div className="flex items-center gap-2">
+                <label className="w-28">Arrow thickness</label>
+                <input type="range" min={0.5} max={4} step={0.1} value={arrowWidth}
+                  onChange={(e) => setArrowWidth(parseFloat(e.target.value))}
+                  className="flex-1 accent-primary h-1.5" />
+                <span className="w-10 text-right">{arrowWidth.toFixed(1)}×</span>
+              </div>
+              <div className="flex items-center gap-2 sm:col-span-2">
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input type="checkbox" checked={arrowDashed}
+                    onChange={(e) => setArrowDashed(e.target.checked)} />
+                  Dashed arrows
+                </label>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>
