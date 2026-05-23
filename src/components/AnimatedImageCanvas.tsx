@@ -122,7 +122,7 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
   const [imgSize, setImgSize] = useState<{ w: number; h: number } | null>(null);
   const [t, setT] = useState(0);
   const [playing, setPlaying] = useState(true);
-  const [bgOpacity, setBgOpacity] = useState(0.95);
+  const [bgOpacity, setBgOpacity] = useState(0.55);
   const [speedInternal, setSpeedInternal] = useState(1);
   const speed = speedProp ?? speedInternal;
   const setSpeed = (s: number) => {
@@ -312,7 +312,7 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
   const aspect = imgSize ? imgSize.h / imgSize.w : 0.6;
   const vbW = VB;
   const vbH = VB * aspect;
-  const baseImageOpacity = Math.max(0, Math.min(1, bgOpacity * 0.4));
+  const dimAmount = Math.max(0, Math.min(1, bgOpacity));
   const clipPrefix = `clip-${animationKey ?? "x"}`;
   const arrowId = `arr-${animationKey ?? "x"}`;
   const baseStrokeW = Math.max(2.5, vbH * 0.006) * arrowWidth;
@@ -349,46 +349,60 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
     ctx.fillRect(0, 0, vbW, vbH);
 
     ctx.save();
-    ctx.globalAlpha = baseImageOpacity;
     ctx.drawImage(sourceImage, 0, 0, vbW, vbH);
     ctx.restore();
 
-    for (const n of diagram.nodes) {
-      const win = timeline.nodeWindows.get(n.id);
-      if (!win) continue;
-      const p = windowProgress(renderSeconds, win.start, win.end);
-      if (p <= 0) continue;
+    // Spotlight dim overlay: dim everything, then punch holes at active node reveals.
+    if (dimAmount > 0) {
+      // Render overlay on an offscreen canvas so destination-out only affects the overlay.
+      const off = document.createElement("canvas");
+      off.width = Math.max(1, Math.round(vbW));
+      off.height = Math.max(1, Math.round(vbH));
+      const octx = off.getContext("2d");
+      if (octx) {
+        octx.fillStyle = `rgba(0,0,0,${dimAmount})`;
+        octx.fillRect(0, 0, vbW, vbH);
 
-      const cx = (n.bbox.x + n.bbox.w / 2) * vbW;
-      const cy = (n.bbox.y + n.bbox.h / 2) * vbH;
-      const fullW = n.bbox.w * vbW;
-      const fullH = n.bbox.h * vbH;
-      const x0 = n.bbox.x * vbW;
-      const y0 = n.bbox.y * vbH;
+        octx.globalCompositeOperation = "destination-out";
+        for (const n of diagram.nodes) {
+          const win = timeline.nodeWindows.get(n.id);
+          if (!win) continue;
+          const p = windowProgress(renderSeconds, win.start, win.end);
+          if (p <= 0) continue;
 
-      let rx = 0, ry = 0, rw = fullW, rh = fullH, rr = Math.min(fullW, fullH) * 0.08;
-      if (revealStyle === "fade") {
-        rx = x0; ry = y0;
-      } else if (revealStyle === "sweep") {
-        rx = x0; ry = y0; rw = fullW * p;
-      } else if (revealStyle === "pop") {
-        const s = Math.max(0, easeOutBack(p));
-        rw = fullW * s; rh = fullH * s;
-        rx = cx - rw / 2; ry = cy - rh / 2;
-        rr = Math.min(Math.abs(rw), Math.abs(rh)) * 0.08;
-      } else {
-        rw = fullW * p; rh = fullH * p;
-        rx = cx - rw / 2; ry = cy - rh / 2;
-        rr = Math.min(rw, rh) * 0.08;
+          const cx = (n.bbox.x + n.bbox.w / 2) * vbW;
+          const cy = (n.bbox.y + n.bbox.h / 2) * vbH;
+          const fullW = n.bbox.w * vbW;
+          const fullH = n.bbox.h * vbH;
+          const x0 = n.bbox.x * vbW;
+          const y0 = n.bbox.y * vbH;
+
+          let rx = 0, ry = 0, rw = fullW, rh = fullH, rr = Math.min(fullW, fullH) * 0.08;
+          let holeAlpha = 1;
+          if (revealStyle === "fade") {
+            rx = x0; ry = y0;
+            holeAlpha = p;
+          } else if (revealStyle === "sweep") {
+            rx = x0; ry = y0; rw = fullW * p;
+          } else if (revealStyle === "pop") {
+            const s = Math.max(0, easeOutBack(p));
+            rw = fullW * s; rh = fullH * s;
+            rx = cx - rw / 2; ry = cy - rh / 2;
+            rr = Math.min(Math.abs(rw), Math.abs(rh)) * 0.08;
+            holeAlpha = Math.min(1, p * 2);
+          } else {
+            rw = fullW * p; rh = fullH * p;
+            rx = cx - rw / 2; ry = cy - rh / 2;
+            rr = Math.min(rw, rh) * 0.08;
+          }
+
+          octx.globalAlpha = holeAlpha;
+          roundedRectPath(octx, rx, ry, Math.max(0, rw), Math.max(0, rh), rr);
+          octx.fill();
+        }
+
+        ctx.drawImage(off, 0, 0, vbW, vbH);
       }
-
-      const opacity = revealStyle === "fade" ? p : revealStyle === "pop" ? Math.min(1, p * 2) : 1;
-      ctx.save();
-      roundedRectPath(ctx, rx, ry, Math.max(0, rw), Math.max(0, rh), rr);
-      ctx.clip();
-      ctx.globalAlpha = opacity;
-      ctx.drawImage(sourceImage, 0, 0, vbW, vbH);
-      ctx.restore();
     }
 
     ctx.save();
@@ -444,40 +458,56 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
         preserveAspectRatio="xMidYMid meet"
       >
         <defs>
-          {diagram.nodes.map((n) => {
-            const win = timeline.nodeWindows.get(n.id);
-            if (!win) return null;
-            const p = windowProgress(seconds, win.start, win.end);
-            if (p <= 0) return null;
-            const cx = (n.bbox.x + n.bbox.w / 2) * vbW;
-            const cy = (n.bbox.y + n.bbox.h / 2) * vbH;
-            const fullW = n.bbox.w * vbW;
-            const fullH = n.bbox.h * vbH;
-            const x0 = n.bbox.x * vbW;
-            const y0 = n.bbox.y * vbH;
+          <mask id={`${clipPrefix}-dim-mask`}>
+            <rect x={0} y={0} width={vbW} height={vbH} fill="white" />
+            {diagram.nodes.map((n) => {
+              const win = timeline.nodeWindows.get(n.id);
+              if (!win) return null;
+              const p = windowProgress(seconds, win.start, win.end);
+              if (p <= 0) return null;
+              const cx = (n.bbox.x + n.bbox.w / 2) * vbW;
+              const cy = (n.bbox.y + n.bbox.h / 2) * vbH;
+              const fullW = n.bbox.w * vbW;
+              const fullH = n.bbox.h * vbH;
+              const x0 = n.bbox.x * vbW;
+              const y0 = n.bbox.y * vbH;
 
-            let rx = 0, ry = 0, rw = fullW, rh = fullH, rr = Math.min(fullW, fullH) * 0.08;
-            if (revealStyle === "fade") {
-              rx = x0; ry = y0;
-            } else if (revealStyle === "sweep") {
-              rx = x0; ry = y0; rw = fullW * p;
-            } else if (revealStyle === "pop") {
-              const s = Math.max(0, easeOutBack(p));
-              rw = fullW * s; rh = fullH * s;
-              rx = cx - rw / 2; ry = cy - rh / 2;
-              rr = Math.min(Math.abs(rw), Math.abs(rh)) * 0.08;
-            } else {
-              // grow
-              rw = fullW * p; rh = fullH * p;
-              rx = cx - rw / 2; ry = cy - rh / 2;
-              rr = Math.min(rw, rh) * 0.08;
-            }
-            return (
-              <clipPath key={n.id} id={`${clipPrefix}-${n.id}`}>
-                <rect x={rx} y={ry} width={Math.max(0, rw)} height={Math.max(0, rh)} rx={rr} ry={rr} />
-              </clipPath>
-            );
-          })}
+              let rx = 0, ry = 0, rw = fullW, rh = fullH, rr = Math.min(fullW, fullH) * 0.08;
+              let holeAlpha = 1;
+              if (revealStyle === "fade") {
+                rx = x0; ry = y0;
+                holeAlpha = p;
+              } else if (revealStyle === "sweep") {
+                rx = x0; ry = y0; rw = fullW * p;
+              } else if (revealStyle === "pop") {
+                const s = Math.max(0, easeOutBack(p));
+                rw = fullW * s; rh = fullH * s;
+                rx = cx - rw / 2; ry = cy - rh / 2;
+                rr = Math.min(Math.abs(rw), Math.abs(rh)) * 0.08;
+                holeAlpha = Math.min(1, p * 2);
+              } else {
+                rw = fullW * p; rh = fullH * p;
+                rx = cx - rw / 2; ry = cy - rh / 2;
+                rr = Math.min(rw, rh) * 0.08;
+              }
+              const fillLevel = Math.round(holeAlpha * 255);
+              const fill = `rgb(${fillLevel},${fillLevel},${fillLevel})`;
+              return (
+                <rect
+                  key={`hole-${n.id}`}
+                  x={rx}
+                  y={ry}
+                  width={Math.max(0, rw)}
+                  height={Math.max(0, rh)}
+                  rx={rr}
+                  ry={rr}
+                  fill="black"
+                  fillOpacity={holeAlpha}
+                  style={{ fill }}
+                />
+              );
+            })}
+          </mask>
 
           <marker
             id={arrowId}
@@ -503,30 +533,19 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
           width={vbW}
           height={vbH}
           preserveAspectRatio="xMidYMid slice"
-          opacity={baseImageOpacity}
         />
 
-        {diagram.nodes.map((n) => {
-          const win = timeline.nodeWindows.get(n.id);
-          if (!win) return null;
-          const p = windowProgress(seconds, win.start, win.end);
-          if (p <= 0) return null;
-          // For fade we want partial opacity; other styles fully reveal but the clip shape grows.
-          const opacity = revealStyle === "fade" ? p : revealStyle === "pop" ? Math.min(1, p * 2) : 1;
-          return (
-            <image
-              key={`r-${n.id}`}
-              href={imageDataUrl}
-              x={0}
-              y={0}
-              width={vbW}
-              height={vbH}
-              preserveAspectRatio="xMidYMid slice"
-              clipPath={`url(#${clipPrefix}-${n.id})`}
-              opacity={opacity}
-            />
-          );
-        })}
+        {dimAmount > 0 && (
+          <rect
+            x={0}
+            y={0}
+            width={vbW}
+            height={vbH}
+            fill="black"
+            opacity={dimAmount}
+            mask={`url(#${clipPrefix}-dim-mask)`}
+          />
+        )}
 
 
         {diagram.edges.map((e) => {
@@ -620,7 +639,7 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
             <span className="w-10 text-right">{speed.toFixed(2)}×</span>
           </div>
           <div className="flex items-center gap-3">
-            <label className="whitespace-nowrap w-32">Background opacity</label>
+            <label className="whitespace-nowrap w-32">Dim outside highlights</label>
             <input type="range" min={0} max={1} step={0.05} value={bgOpacity}
               onChange={(e) => setBgOpacity(parseFloat(e.target.value))}
               className="flex-1 accent-primary h-1.5" />
