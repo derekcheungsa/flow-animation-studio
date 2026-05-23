@@ -22,8 +22,16 @@ function serializeSvg(svg: SVGSVGElement, w: number, h: number): string {
   clone.setAttribute("xmlns:xlink", "http://www.w3.org/1999/xlink");
   clone.setAttribute("width", String(w));
   clone.setAttribute("height", String(h));
+  // Ensure <image href> also has xlink:href for broader compat when loaded via <img>.
+  clone.querySelectorAll("image").forEach((img) => {
+    const href = img.getAttribute("href");
+    if (href && !img.getAttribute("xlink:href")) {
+      img.setAttributeNS("http://www.w3.org/1999/xlink", "xlink:href", href);
+    }
+  });
   return new XMLSerializer().serializeToString(clone);
 }
+
 
 function svgToImage(svgStr: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
