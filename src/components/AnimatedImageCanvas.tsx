@@ -49,7 +49,7 @@ function easeOutBack(p: number) {
   return 1 + (c + 1) * Math.pow(p - 1, 3) + c * Math.pow(p - 1, 2);
 }
 
-export function AnimatedImageCanvas({
+export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(function AnimatedImageCanvas({
   imageDataUrl,
   diagram,
   loop = true,
@@ -59,7 +59,7 @@ export function AnimatedImageCanvas({
   speed: speedProp,
   onSpeedChange,
   scriptTimeline,
-}: Props) {
+}, ref) {
 
   const [imgSize, setImgSize] = useState<{ w: number; h: number } | null>(null);
   const [t, setT] = useState(0);
