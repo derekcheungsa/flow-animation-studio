@@ -60,6 +60,7 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
   speed: speedProp,
   onSpeedChange,
   scriptTimeline,
+  narrationAudioUrl,
 }, ref) {
 
   const [imgSize, setImgSize] = useState<{ w: number; h: number } | null>(null);
