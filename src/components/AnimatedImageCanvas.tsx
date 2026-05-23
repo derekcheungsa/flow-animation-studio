@@ -287,6 +287,22 @@ export function AnimatedImageCanvas({
             />
             <span className="w-8 text-right">{(bgOpacity * 100).toFixed(0)}%</span>
           </div>
+          <div className="flex items-center gap-3">
+            <label htmlFor="anim-speed" className="whitespace-nowrap">
+              Speed
+            </label>
+            <input
+              id="anim-speed"
+              type="range"
+              min={0.25}
+              max={3}
+              step={0.05}
+              value={speed}
+              onChange={(e) => setSpeed(parseFloat(e.target.value))}
+              className="flex-1 accent-primary h-1.5"
+            />
+            <span className="w-10 text-right">{speed.toFixed(2)}×</span>
+          </div>
         </div>
       )}
     </div>
