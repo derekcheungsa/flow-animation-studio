@@ -124,7 +124,16 @@ function CreatePage() {
             <FlowchartExport chart={chart} fileName={name} />
           </div>
           <div className="flex-1 bg-zinc-50 ring-1 ring-black/5 rounded-2xl p-6 min-h-[400px] flex items-center justify-center">
-            {chart ? (
+            {imageResult ? (
+              <AnimatedImageCanvas
+                imageDataUrl={imageResult.imageDataUrl}
+                diagram={imageResult.diagram}
+                loop
+                className="w-full h-full"
+                showControls
+                animationKey={animKey}
+              />
+            ) : chart ? (
               <FlowchartCanvas chart={chart} loop className="w-full h-full" showControls animationKey={animKey} />
             ) : (
               <div className="text-center text-muted-foreground">
@@ -140,16 +149,17 @@ function CreatePage() {
         {/* Chat sidebar */}
         <div className="lg:w-[380px] shrink-0 flex flex-col gap-3">
           <DiagramUploader
-            onExtracted={(c) => {
-              setChart(c);
+            onExtracted={(r) => {
+              setImageResult(r);
+              setChart(null);
               setAnimKey((k) => k + 1);
-              if (c.title) setName(c.title);
+              setName(r.diagram.title ?? "Imported diagram");
             }}
           />
           <FlowchartChat
             onSubmit={runGenerate}
             loading={loading}
-            hasChart={!!chart}
+            hasChart={!!chart || !!imageResult}
           />
         </div>
       </div>
