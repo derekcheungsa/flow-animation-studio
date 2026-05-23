@@ -89,6 +89,8 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
 
   const rafRef = useRef<number>(0);
   const startRef = useRef<number>(0);
+  const pausedRef = useRef<boolean>(false);
+
 
   useEffect(() => {
     const img = new Image();
