@@ -9,12 +9,14 @@ import { FlowchartChat } from "@/components/FlowchartChat";
 import { FlowchartExport } from "@/components/FlowchartExport";
 import { DiagramUploader } from "@/components/DiagramUploader";
 import { AnimatedImageCanvas } from "@/components/AnimatedImageCanvas";
+import { ScriptPanel } from "@/components/ScriptPanel";
 import { SAMPLE_CHART, getTemplate } from "@/lib/flowchart/templates";
 import type { Flowchart } from "@/lib/flowchart/types";
-import type { ImageExtractResult } from "@/lib/flowchart/image-diagram";
-import { generateFlowchart, editImageDiagram } from "@/lib/flowchart/ai.functions";
+import type { ImageExtractResult, ScriptTimeline } from "@/lib/flowchart/image-diagram";
+import { generateFlowchart, editImageDiagram, alignScriptToDiagram } from "@/lib/flowchart/ai.functions";
 import { saveProject } from "@/lib/flowchart/projects.functions";
 import { supabase } from "@/integrations/supabase/client";
+
 
 const searchSchema = z.object({
   prompt: z.string().optional(),
@@ -33,6 +35,7 @@ function CreatePage() {
   const navigate = useNavigate();
   const generate = useServerFn(generateFlowchart);
   const editImage = useServerFn(editImageDiagram);
+  const alignScript = useServerFn(alignScriptToDiagram);
   const save = useServerFn(saveProject);
 
   const [chart, setChart] = useState<Flowchart | null>(null);
@@ -43,6 +46,12 @@ function CreatePage() {
   const [name, setName] = useState("Untitled flowchart");
   const [projectId, setProjectId] = useState<string | undefined>(search.id);
   const [authed, setAuthed] = useState(false);
+  const [script, setScript] = useState("");
+  const [wpm, setWpm] = useState(160);
+  const [scriptTimeline, setScriptTimeline] = useState<ScriptTimeline | null>(null);
+  const [alignedScript, setAlignedScript] = useState<string>("");
+  const [aligning, setAligning] = useState(false);
+
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => setAuthed(!!data.session));
@@ -172,6 +181,7 @@ function CreatePage() {
                 animationKey={animKey}
                 speed={animSpeed}
                 onSpeedChange={setAnimSpeed}
+                scriptTimeline={scriptTimeline}
               />
             ) : chart ? (
               <FlowchartCanvas chart={chart} loop className="w-full h-full" showControls animationKey={animKey} />
@@ -194,6 +204,33 @@ function CreatePage() {
               setChart(null);
               setAnimKey((k) => k + 1);
               setName(r.diagram.title ?? "Imported diagram");
+              setScriptTimeline(null);
+              setAlignedScript("");
+            }}
+          />
+          <ScriptPanel
+            script={script}
+            onScriptChange={setScript}
+            wpm={wpm}
+            onWpmChange={setWpm}
+            loading={aligning}
+            hasTimeline={!!scriptTimeline}
+            stale={!!scriptTimeline && script !== alignedScript}
+            disabled={!imageResult}
+            onClear={() => { setScriptTimeline(null); setAlignedScript(""); setAnimKey((k) => k + 1); }}
+            onAlign={async () => {
+              if (!imageResult || !script.trim()) return;
+              setAligning(true);
+              try {
+                const res = await alignScript({ data: { script, diagram: imageResult.diagram, wpm } });
+                if (!res.ok) { toast.error(res.error); return; }
+                setScriptTimeline(res.timeline);
+                setAlignedScript(script);
+                setAnimKey((k) => k + 1);
+                toast.success(`Aligned ${res.timeline.segments.length} segments`);
+              } finally {
+                setAligning(false);
+              }
             }}
           />
           <FlowchartChat
@@ -202,6 +239,7 @@ function CreatePage() {
             hasChart={!!chart || !!imageResult}
           />
         </div>
+
       </div>
     </div>
   );

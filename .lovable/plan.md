@@ -1,40 +1,45 @@
 ## Goal
 
-After a user uploads a PNG/JPG diagram, animate the **original image** (not a re-drawn block diagram) by progressively revealing each detected shape and tracing each arrow over the image in sequence.
+Let you paste the YouTube script that goes with the diagram, and have the animation follow the script — each node/arrow reveals when its corresponding sentence is spoken, in the order the script mentions it.
 
-## Approach
+## How it will work
 
-1. **Extend vision extraction to return coordinates.** Update `extractFlowchartFromImage` in `src/lib/flowchart/ai.functions.ts`:
-   - Add a separate tool `emit_image_diagram` whose schema returns, in normalized [0..1] image coordinates:
-     - `imageWidth`, `imageHeight` (the model's perceived dims, used only as a hint)
-     - `nodes[]`: `{ id, label?, bbox: {x,y,w,h}, shape: "rect"|"diamond"|"ellipse" }`
-     - `edges[]`: `{ id, from, to, points: [{x,y}, ...] }` (polyline traced along the arrow, last point at arrowhead tip)
-   - New `VISION_SYSTEM` prompt instructs the model to return geometry over the image, not abstract block structure.
-   - Validate with a zod schema, clamp coords to [0,1], require ≥2 points per edge.
-   - Return `{ ok, imageDataUrl, diagram }` — the original data URL travels with the result so the canvas can render it.
+1. **Script panel.** Add a "Narration script" textarea above the chat sidebar (collapsible, persists per project). One paragraph or many — line breaks are treated as natural pauses.
 
-2. **New type + component `AnimatedImageCanvas.tsx`.** Replaces `FlowchartCanvas` for image-derived results:
-   - Renders an SVG sized to the image's natural aspect ratio with `<image href={imageDataUrl} />` as the base layer.
-   - Above the image, an SVG `<mask>` starts fully black (image hidden) and reveals each node's bbox region in sequence (animated white rect with a short fade-in window per node, using the same `windowProgress` timing helper from `layout.ts`).
-   - Arrows: for each edge, build a path from `points`, animate `stroke-dashoffset` from full length to 0 in its time window, drawn directly on top of the image with a subtle accent color and arrowhead marker. The underlying arrow in the image becomes visible at the same time because its node endpoints' bboxes are unmasked.
-   - Loops with a small end-hold, same as `FlowchartCanvas`. Includes the same Restart/Pause controls when `showControls`.
+2. **AI alignment step.** When a script is present and a diagram is loaded, a new server function `alignScriptToDiagram` sends the script + the list of node ids/labels + edge ids (from→to) to Lovable AI (Gemini 3 Flash). The model returns a timeline:
 
-3. **Wire into `create.tsx`:**
-   - Add state `imageResult: { imageDataUrl, diagram } | null`.
-   - `DiagramUploader`'s `onExtracted` now receives the full result (not a `Flowchart`): set `imageResult`, clear `chart`, bump `animKey`, set name to "Imported diagram".
-   - In the preview area: if `imageResult` is set, render `<AnimatedImageCanvas …/>`; else if `chart` is set, render existing `<FlowchartCanvas …/>`.
-   - Chat-driven refinement (`runGenerate`) still produces a `Flowchart` and clears `imageResult`. Save/export are disabled for image-mode in this iteration (out of scope).
+   ```
+   segments: [
+     { text: "First, the user signs up...", startMs, endMs,
+       reveal: [{ kind: "node", id: "n1" }] },
+     { text: "...which triggers a verification email.",
+       reveal: [{ kind: "edge", id: "e1" }, { kind: "node", id: "n2" }] },
+     ...
+   ]
+   ```
 
-4. **Update `DiagramUploader.tsx`:** change `onExtracted` prop signature to `(result: { imageDataUrl: string; diagram: ImageDiagram }) => void`, call the updated server fn, surface errors via toast as today.
+   Timing is estimated from word count at a configurable words-per-minute (default 160 wpm). No audio file required in this iteration.
 
-## Out of scope
+3. **Canvas uses script timeline when present.** `AnimatedImageCanvas` gets a new optional `scriptTimeline` prop. When set, it overrides the current `revealOrder` logic: each node/edge window is taken straight from the script segment that reveals it (with a small fade-in `nodeDur`/`edgeDur` inside the segment). When absent, current behavior is unchanged.
 
-- Saving image-mode animations to projects, PNG/MP4 export of image-mode, and chat refinement of the image-mode geometry. The existing flowchart path keeps all of those.
+4. **Live caption + scrubber.** Below the canvas, show the currently-spoken sentence as a subtitle, and a thin progress bar broken into segments so you can see which sentence is playing. Clicking a segment jumps to it.
+
+5. **Re-align trigger.** Buttons: "Align to script" (runs alignment), "Clear script" (reverts to current timing). Editing the script marks the alignment stale and shows a re-align prompt.
+
+## Out of scope (for this iteration)
+
+- Uploading actual narration audio / TTS playback / lip-syncing to a real audio file. Easy follow-up once the timeline exists.
+- Saving the script with the project to Supabase.
+- Per-word highlighting.
 
 ## Files
 
-- edit `src/lib/flowchart/ai.functions.ts` — add `ImageDiagram` schema, `extractFlowchartFromImage` returns geometry + data URL.
-- add `src/lib/flowchart/image-diagram.ts` — shared `ImageDiagram` type + timing helpers.
-- add `src/components/AnimatedImageCanvas.tsx` — image + mask reveal + arrow tracing.
-- edit `src/components/DiagramUploader.tsx` — updated callback shape.
-- edit `src/routes/create.tsx` — render `AnimatedImageCanvas` when an image was uploaded.
+- edit `src/lib/flowchart/image-diagram.ts` — add `ScriptSegment` / `ScriptTimeline` types.
+- edit `src/lib/flowchart/ai.functions.ts` — add `alignScriptToDiagram` server fn (tool-calling for structured output).
+- add `src/components/ScriptPanel.tsx` — textarea + wpm + Align/Clear buttons, caption strip.
+- edit `src/components/AnimatedImageCanvas.tsx` — accept `scriptTimeline`, use it to build `nodeWindows`/`edgeWindows` and total duration; render caption + segment scrubber.
+- edit `src/routes/create.tsx` — hold `script`, `scriptTimeline` state; mount `ScriptPanel`; pass timeline to canvas.
+
+## Open question
+
+Do you also want a way to **upload an MP3 of your narration** and have the animation play in sync with the audio (with real timestamps), or is text-only with estimated timing enough for now?

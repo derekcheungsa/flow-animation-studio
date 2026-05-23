@@ -1,6 +1,8 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import type { Flowchart } from "./types";
+import type { ImageDiagram, ScriptTimeline } from "./image-diagram";
+
 
 const NodeSchema = z.object({
   id: z.string(),
@@ -454,6 +456,156 @@ export const editImageDiagram = createServerFn({ method: "POST" })
       return { ok: true as const, result: { imageDataUrl: newImageUrl, diagram: ext.diagram } };
     } catch (err) {
       console.error("editImageDiagram error", err);
+      return { ok: false as const, error: "Network error. Try again." };
+    }
+  });
+
+const ALIGN_SYSTEM = `You align a narrator's spoken script to a diagram's nodes and arrows.
+
+You receive:
+- A list of NODES (id + label) and EDGES (id, from, to).
+- The full SCRIPT.
+
+Split the script into ordered SEGMENTS — one per sentence or short phrase. For each segment decide which nodes/edges the narrator is talking about and should be revealed during that segment. A segment can reveal zero, one, or multiple items. Don't repeat reveals — each node/edge id should appear in at most one segment (the first time it is mentioned). Cover every node and as many edges as the script implies. Order matters: emit segments in script order.
+
+Output ONLY by calling emit_alignment.`;
+
+const ALIGN_TOOLS = [
+  {
+    type: "function",
+    function: {
+      name: "emit_alignment",
+      description: "Emit ordered narration segments with their reveal targets.",
+      parameters: {
+        type: "object",
+        properties: {
+          segments: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                text: { type: "string", description: "The verbatim sentence/phrase from the script." },
+                reveal: {
+                  type: "array",
+                  items: {
+                    type: "object",
+                    properties: {
+                      kind: { type: "string", enum: ["node", "edge"] },
+                      id: { type: "string" },
+                    },
+                    required: ["kind", "id"],
+                    additionalProperties: false,
+                  },
+                },
+              },
+              required: ["text", "reveal"],
+              additionalProperties: false,
+            },
+          },
+        },
+        required: ["segments"],
+        additionalProperties: false,
+      },
+    },
+  },
+];
+
+const AlignSchema = z.object({
+  segments: z
+    .array(
+      z.object({
+        text: z.string().min(1),
+        reveal: z.array(z.object({ kind: z.enum(["node", "edge"]), id: z.string() })),
+      })
+    )
+    .min(1)
+    .max(200),
+});
+
+function countWords(s: string) {
+  return s.trim().split(/\s+/).filter(Boolean).length;
+}
+
+export const alignScriptToDiagram = createServerFn({ method: "POST" })
+  .inputValidator((input: { script: string; diagram: ImageDiagram; wpm?: number }) => {
+    if (!input?.script?.trim()) throw new Error("Script is empty");
+    if (input.script.length > 30_000) throw new Error("Script too long (max ~30k chars)");
+    if (!input.diagram?.nodes?.length) throw new Error("Diagram has no nodes");
+    return input;
+  })
+  .handler(async ({ data }) => {
+    const apiKey = process.env.LOVABLE_API_KEY;
+    if (!apiKey) return { ok: false as const, error: "AI is not configured." };
+
+    const wpm = Math.max(60, Math.min(300, data.wpm ?? 160));
+    const nodesSummary = data.diagram.nodes
+      .map((n) => `- ${n.id}: ${n.label ?? "(no label)"}`)
+      .join("\n");
+    const edgesSummary = data.diagram.edges
+      .map((e) => {
+        const fromLabel = data.diagram.nodes.find((n) => n.id === e.from)?.label ?? e.from;
+        const toLabel = data.diagram.nodes.find((n) => n.id === e.to)?.label ?? e.to;
+        return `- ${e.id}: ${e.from} (${fromLabel}) → ${e.to} (${toLabel})`;
+      })
+      .join("\n");
+
+    const userMsg = `NODES:\n${nodesSummary}\n\nEDGES:\n${edgesSummary}\n\nSCRIPT:\n${data.script}`;
+
+    try {
+      const res = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: "google/gemini-3-flash-preview",
+          messages: [
+            { role: "system", content: ALIGN_SYSTEM },
+            { role: "user", content: userMsg },
+          ],
+          tools: ALIGN_TOOLS,
+          tool_choice: { type: "function", function: { name: "emit_alignment" } },
+        }),
+      });
+      if (res.status === 429) return { ok: false as const, error: "Rate limit hit — try again." };
+      if (res.status === 402) return { ok: false as const, error: "AI credits exhausted." };
+      if (!res.ok) {
+        const text = await res.text();
+        console.error("alignScript error", res.status, text);
+        return { ok: false as const, error: "Alignment failed. Try again." };
+      }
+      const body = await res.json();
+      const argsStr = body?.choices?.[0]?.message?.tool_calls?.[0]?.function?.arguments;
+      if (!argsStr) return { ok: false as const, error: "AI returned no alignment." };
+      const parsed = AlignSchema.safeParse(JSON.parse(argsStr));
+      if (!parsed.success) {
+        console.error("Invalid alignment", parsed.error);
+        return { ok: false as const, error: "AI output was invalid." };
+      }
+
+      // Filter reveals to ids that actually exist; dedupe across segments.
+      const nodeIds = new Set(data.diagram.nodes.map((n) => n.id));
+      const edgeIds = new Set(data.diagram.edges.map((e) => e.id));
+      const seen = new Set<string>();
+      const msPerWord = 60_000 / wpm;
+      let cursor = 0;
+      const segments = parsed.data.segments.map((s) => {
+        const dur = Math.max(600, countWords(s.text) * msPerWord);
+        const reveal = s.reveal.filter((r) => {
+          const key = `${r.kind}:${r.id}`;
+          if (seen.has(key)) return false;
+          if (r.kind === "node" && !nodeIds.has(r.id)) return false;
+          if (r.kind === "edge" && !edgeIds.has(r.id)) return false;
+          seen.add(key);
+          return true;
+        });
+        const out = { text: s.text, startMs: cursor, endMs: cursor + dur, reveal };
+        cursor += dur;
+        return out;
+      });
+
+      const timeline: ScriptTimeline = { wpm, totalMs: cursor, segments };
+      return { ok: true as const, timeline };
+    } catch (err) {
+      console.error("alignScriptToDiagram error", err);
       return { ok: false as const, error: "Network error. Try again." };
     }
   });

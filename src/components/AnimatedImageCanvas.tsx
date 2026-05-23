@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { windowProgress } from "@/lib/flowchart/layout";
-import type { ImageDiagram } from "@/lib/flowchart/image-diagram";
+import type { ImageDiagram, ScriptTimeline } from "@/lib/flowchart/image-diagram";
 
 type RevealStyle = "grow" | "fade" | "sweep" | "pop";
 type RevealOrder = "sequential" | "all" | "top-down" | "random";
@@ -14,7 +14,9 @@ interface Props {
   animationKey?: string | number;
   speed?: number;
   onSpeedChange?: (s: number) => void;
+  scriptTimeline?: ScriptTimeline | null;
 }
+
 
 const VB = 1000;
 
@@ -48,7 +50,9 @@ export function AnimatedImageCanvas({
   animationKey,
   speed: speedProp,
   onSpeedChange,
+  scriptTimeline,
 }: Props) {
+
   const [imgSize, setImgSize] = useState<{ w: number; h: number } | null>(null);
   const [t, setT] = useState(0);
   const [playing, setPlaying] = useState(true);
@@ -82,10 +86,27 @@ export function AnimatedImageCanvas({
     img.src = imageDataUrl;
   }, [imageDataUrl]);
 
-  // Compute timeline based on reveal order
+  // Compute timeline based on reveal order, or from script alignment when present.
   const timeline = useMemo(() => {
     const nodeWindows = new Map<string, { start: number; end: number }>();
     const edgeWindows = new Map<string, { start: number; end: number }>();
+
+    if (scriptTimeline && scriptTimeline.segments.length) {
+      for (const seg of scriptTimeline.segments) {
+        const start = seg.startMs / 1000;
+        const end = seg.endMs / 1000;
+        // Each reveal item gets a window starting at the segment start with a fade-in.
+        const items = seg.reveal;
+        const step = items.length > 1 ? (end - start) / items.length : 0;
+        items.forEach((r, i) => {
+          const s = start + step * i;
+          const e = Math.min(end, s + (r.kind === "edge" ? edgeDur : nodeDur));
+          if (r.kind === "node") nodeWindows.set(r.id, { start: s, end: e });
+          else edgeWindows.set(r.id, { start: s, end: e });
+        });
+      }
+      return { nodeWindows, edgeWindows, duration: Math.max(1, scriptTimeline.totalMs / 1000) };
+    }
 
     if (revealOrder === "all") {
       const start = 0.2;
@@ -104,7 +125,6 @@ export function AnimatedImageCanvas({
         nodeWindows.set(n.id, { start: cursor, end: cursor + nodeDur });
         cursor += nodeDur + gap;
       }
-      // Edges follow once both endpoints are revealed
       for (const e of diagram.edges) {
         const a = nodeWindows.get(e.from)?.end ?? 0;
         const b = nodeWindows.get(e.to)?.end ?? 0;
@@ -120,7 +140,7 @@ export function AnimatedImageCanvas({
       let cursor = 0.2;
       for (const n of shuffled) {
         nodeWindows.set(n.id, { start: cursor, end: cursor + nodeDur });
-        cursor += nodeDur * 0.4 + gap; // overlap a bit
+        cursor += nodeDur * 0.4 + gap;
       }
       const shuffledEdges = [...diagram.edges].sort(() => Math.random() - 0.5);
       for (const e of shuffledEdges) {
@@ -150,7 +170,8 @@ export function AnimatedImageCanvas({
     }
     for (const n of diagram.nodes) placeNode(n.id);
     return { nodeWindows, edgeWindows, duration: Math.max(cursor, 1) };
-  }, [diagram, revealOrder, nodeDur, edgeDur, gap]);
+  }, [diagram, revealOrder, nodeDur, edgeDur, gap, scriptTimeline]);
+
 
   useEffect(() => {
     startRef.current = 0;
@@ -186,6 +207,23 @@ export function AnimatedImageCanvas({
   const maskId = `reveal-${animationKey ?? "x"}`;
   const arrowId = `arr-${animationKey ?? "x"}`;
   const baseStrokeW = Math.max(2.5, vbH * 0.006) * arrowWidth;
+
+  const activeSegmentIdx = scriptTimeline
+    ? scriptTimeline.segments.findIndex(
+        (s) => seconds * 1000 >= s.startMs && seconds * 1000 < s.endMs
+      )
+    : -1;
+  const activeSegment = activeSegmentIdx >= 0 ? scriptTimeline!.segments[activeSegmentIdx] : null;
+
+  function seekToMs(ms: number) {
+    if (!timeline.duration) return;
+    const cycle = timeline.duration + endPause;
+    const target = Math.max(0, Math.min(timeline.duration, ms / 1000));
+    startRef.current = performance.now() - (target / speed) * 1000;
+    setT(target / timeline.duration);
+    void cycle;
+  }
+
 
   return (
     <div className={className}>
@@ -353,6 +391,36 @@ export function AnimatedImageCanvas({
           );
         })}
       </svg>
+
+      {scriptTimeline && scriptTimeline.segments.length > 0 && (
+        <div className="mt-3 space-y-2">
+          {activeSegment && (
+            <div className="px-4 py-2 rounded-lg bg-foreground/90 text-background text-sm text-center leading-snug">
+              {activeSegment.text}
+            </div>
+          )}
+          <div className="flex gap-0.5 h-1.5">
+            {scriptTimeline.segments.map((s, i) => {
+              const isActive = i === activeSegmentIdx;
+              const isPast = seconds * 1000 >= s.endMs;
+              return (
+                <button
+                  key={i}
+                  type="button"
+                  title={s.text}
+                  onClick={() => seekToMs(s.startMs)}
+                  style={{ flexGrow: Math.max(1, s.endMs - s.startMs) }}
+                  className={`rounded-full transition-colors ${
+                    isActive ? "bg-primary" : isPast ? "bg-primary/40" : "bg-border hover:bg-primary/30"
+                  }`}
+                />
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+
 
       {showControls && (
         <div className="flex flex-col gap-2 mt-3 text-xs text-muted-foreground">
