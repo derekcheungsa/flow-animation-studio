@@ -86,10 +86,27 @@ export function AnimatedImageCanvas({
     img.src = imageDataUrl;
   }, [imageDataUrl]);
 
-  // Compute timeline based on reveal order
+  // Compute timeline based on reveal order, or from script alignment when present.
   const timeline = useMemo(() => {
     const nodeWindows = new Map<string, { start: number; end: number }>();
     const edgeWindows = new Map<string, { start: number; end: number }>();
+
+    if (scriptTimeline && scriptTimeline.segments.length) {
+      for (const seg of scriptTimeline.segments) {
+        const start = seg.startMs / 1000;
+        const end = seg.endMs / 1000;
+        // Each reveal item gets a window starting at the segment start with a fade-in.
+        const items = seg.reveal;
+        const step = items.length > 1 ? (end - start) / items.length : 0;
+        items.forEach((r, i) => {
+          const s = start + step * i;
+          const e = Math.min(end, s + (r.kind === "edge" ? edgeDur : nodeDur));
+          if (r.kind === "node") nodeWindows.set(r.id, { start: s, end: e });
+          else edgeWindows.set(r.id, { start: s, end: e });
+        });
+      }
+      return { nodeWindows, edgeWindows, duration: Math.max(1, scriptTimeline.totalMs / 1000) };
+    }
 
     if (revealOrder === "all") {
       const start = 0.2;
@@ -108,7 +125,6 @@ export function AnimatedImageCanvas({
         nodeWindows.set(n.id, { start: cursor, end: cursor + nodeDur });
         cursor += nodeDur + gap;
       }
-      // Edges follow once both endpoints are revealed
       for (const e of diagram.edges) {
         const a = nodeWindows.get(e.from)?.end ?? 0;
         const b = nodeWindows.get(e.to)?.end ?? 0;
@@ -124,7 +140,7 @@ export function AnimatedImageCanvas({
       let cursor = 0.2;
       for (const n of shuffled) {
         nodeWindows.set(n.id, { start: cursor, end: cursor + nodeDur });
-        cursor += nodeDur * 0.4 + gap; // overlap a bit
+        cursor += nodeDur * 0.4 + gap;
       }
       const shuffledEdges = [...diagram.edges].sort(() => Math.random() - 0.5);
       for (const e of shuffledEdges) {
@@ -154,7 +170,8 @@ export function AnimatedImageCanvas({
     }
     for (const n of diagram.nodes) placeNode(n.id);
     return { nodeWindows, edgeWindows, duration: Math.max(cursor, 1) };
-  }, [diagram, revealOrder, nodeDur, edgeDur, gap]);
+  }, [diagram, revealOrder, nodeDur, edgeDur, gap, scriptTimeline]);
+
 
   useEffect(() => {
     startRef.current = 0;
