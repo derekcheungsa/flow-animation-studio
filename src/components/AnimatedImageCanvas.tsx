@@ -1,6 +1,14 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { windowProgress } from "@/lib/flowchart/layout";
 import type { ImageDiagram, ScriptTimeline } from "@/lib/flowchart/image-diagram";
+
+export interface AnimatedImageCanvasHandle {
+  getSvg: () => SVGSVGElement | null;
+  getDuration: () => number;
+  setSeconds: (s: number) => void;
+  pause: () => void;
+  play: () => void;
+}
 
 type RevealStyle = "grow" | "fade" | "sweep" | "pop";
 type RevealOrder = "sequential" | "all" | "top-down" | "random";
