@@ -52,6 +52,7 @@ function CreatePage() {
   const [scriptTimeline, setScriptTimeline] = useState<ScriptTimeline | null>(null);
   const [alignedScript, setAlignedScript] = useState<string>("");
   const [aligning, setAligning] = useState(false);
+  const imageCanvasRef = useRef<AnimatedImageCanvasHandle | null>(null);
 
 
   useEffect(() => {
