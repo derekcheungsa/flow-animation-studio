@@ -38,6 +38,7 @@ function CreatePage() {
   const [chart, setChart] = useState<Flowchart | null>(null);
   const [imageResult, setImageResult] = useState<ImageExtractResult | null>(null);
   const [animKey, setAnimKey] = useState(0);
+  const [animSpeed, setAnimSpeed] = useState(1);
   const [loading, setLoading] = useState(false);
   const [name, setName] = useState("Untitled flowchart");
   const [projectId, setProjectId] = useState<string | undefined>(search.id);
