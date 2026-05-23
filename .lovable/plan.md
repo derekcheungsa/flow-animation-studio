@@ -1,40 +1,40 @@
-# Animate an Uploaded Diagram PNG
-
 ## Goal
-Let users drop a PNG of a diagram (hand-drawn or digital) on the Create page. The app sends it to a vision model, extracts the flowchart structure (nodes + edges + labels), and animates it using the existing path-tracing renderer — same export pipeline as today.
 
-## User flow
-1. On `/create`, show an "Upload diagram" affordance next to the chat (drag-and-drop + file picker, PNG/JPG, ≤5MB).
-2. Show a small thumbnail preview + "Analyzing diagram…" state.
-3. Vision model returns structured flowchart JSON → canvas renders the animation immediately.
-4. User can then refine via chat ("rename node 3 to Approved", "add a decision after Start") — reuses the existing `generateFlowchart` flow with `currentChart`.
-5. Save/Export work unchanged.
+After a user uploads a PNG/JPG diagram, animate the **original image** (not a re-drawn block diagram) by progressively revealing each detected shape and tracing each arrow over the image in sequence.
 
-## Technical approach
+## Approach
 
-**New server function** `extractFlowchartFromImage` in `src/lib/flowchart/ai.functions.ts`:
-- Input: base64 PNG/JPG (validated: mime, size ≤5MB).
-- Calls Lovable AI Gateway with `google/gemini-2.5-pro` (strong vision + structured output).
-- Uses the same `emit_flowchart` tool schema already defined for `generateFlowchart`, so output drops straight into the existing `Flowchart` type.
-- Prompt instructs the model to identify boxes/diamonds/circles, labels, and arrow connections, infer layout direction (TB vs LR), and emit clean node ids.
-- Returns `{ ok: true, chart } | { ok: false, error }` matching existing shape.
+1. **Extend vision extraction to return coordinates.** Update `extractFlowchartFromImage` in `src/lib/flowchart/ai.functions.ts`:
+   - Add a separate tool `emit_image_diagram` whose schema returns, in normalized [0..1] image coordinates:
+     - `imageWidth`, `imageHeight` (the model's perceived dims, used only as a hint)
+     - `nodes[]`: `{ id, label?, bbox: {x,y,w,h}, shape: "rect"|"diamond"|"ellipse" }`
+     - `edges[]`: `{ id, from, to, points: [{x,y}, ...] }` (polyline traced along the arrow, last point at arrowhead tip)
+   - New `VISION_SYSTEM` prompt instructs the model to return geometry over the image, not abstract block structure.
+   - Validate with a zod schema, clamp coords to [0,1], require ≥2 points per edge.
+   - Return `{ ok, imageDataUrl, diagram }` — the original data URL travels with the result so the canvas can render it.
 
-**New component** `DiagramUploader.tsx`:
-- Drag/drop zone + hidden file input, uses `FileReader` → base64.
-- Calls the server fn via `useServerFn`, surfaces toast errors, emits `onExtracted(chart)`.
+2. **New type + component `AnimatedImageCanvas.tsx`.** Replaces `FlowchartCanvas` for image-derived results:
+   - Renders an SVG sized to the image's natural aspect ratio with `<image href={imageDataUrl} />` as the base layer.
+   - Above the image, an SVG `<mask>` starts fully black (image hidden) and reveals each node's bbox region in sequence (animated white rect with a short fade-in window per node, using the same `windowProgress` timing helper from `layout.ts`).
+   - Arrows: for each edge, build a path from `points`, animate `stroke-dashoffset` from full length to 0 in its time window, drawn directly on top of the image with a subtle accent color and arrowhead marker. The underlying arrow in the image becomes visible at the same time because its node endpoints' bboxes are unmasked.
+   - Loops with a small end-hold, same as `FlowchartCanvas`. Includes the same Restart/Pause controls when `showControls`.
 
-**Wire into `create.tsx`**:
-- Render `DiagramUploader` above `FlowchartChat` in the sidebar (collapsible "Upload diagram" panel).
-- On extract success: `setChart(chart); setAnimKey(k => k+1); setName(chart.title ?? 'Imported diagram')`.
+3. **Wire into `create.tsx`:**
+   - Add state `imageResult: { imageDataUrl, diagram } | null`.
+   - `DiagramUploader`'s `onExtracted` now receives the full result (not a `Flowchart`): set `imageResult`, clear `chart`, bump `animKey`, set name to "Imported diagram".
+   - In the preview area: if `imageResult` is set, render `<AnimatedImageCanvas …/>`; else if `chart` is set, render existing `<FlowchartCanvas …/>`.
+   - Chat-driven refinement (`runGenerate`) still produces a `Flowchart` and clears `imageResult`. Save/export are disabled for image-mode in this iteration (out of scope).
 
-**No DB / storage changes** — the image is only sent to the model, not persisted. (We can add storage later if users want to keep the source.)
+4. **Update `DiagramUploader.tsx`:** change `onExtracted` prop signature to `(result: { imageDataUrl: string; diagram: ImageDiagram }) => void`, call the updated server fn, surface errors via toast as today.
 
-## Notes / limits
-- Quality depends on the input: clean digital diagrams will reconstruct nearly perfectly; messy whiteboard photos may need chat refinement afterward.
-- The output is a *re-drawn* animated flowchart in the app's visual style, not an animation overlaid on the original PNG. That's the right tradeoff for export quality and matches how easymotion.io works.
-- 5MB cap keeps the base64 payload comfortably under serverless limits.
+## Out of scope
+
+- Saving image-mode animations to projects, PNG/MP4 export of image-mode, and chat refinement of the image-mode geometry. The existing flowchart path keeps all of those.
 
 ## Files
-- `src/lib/flowchart/ai.functions.ts` — add `extractFlowchartFromImage` server fn.
-- `src/components/DiagramUploader.tsx` — new.
-- `src/routes/create.tsx` — mount uploader, handle extracted chart.
+
+- edit `src/lib/flowchart/ai.functions.ts` — add `ImageDiagram` schema, `extractFlowchartFromImage` returns geometry + data URL.
+- add `src/lib/flowchart/image-diagram.ts` — shared `ImageDiagram` type + timing helpers.
+- add `src/components/AnimatedImageCanvas.tsx` — image + mask reveal + arrow tracing.
+- edit `src/components/DiagramUploader.tsx` — updated callback shape.
+- edit `src/routes/create.tsx` — render `AnimatedImageCanvas` when an image was uploaded.
