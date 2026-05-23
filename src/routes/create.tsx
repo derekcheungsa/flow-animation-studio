@@ -35,6 +35,7 @@ function CreatePage() {
   const save = useServerFn(saveProject);
 
   const [chart, setChart] = useState<Flowchart | null>(null);
+  const [imageResult, setImageResult] = useState<ImageExtractResult | null>(null);
   const [animKey, setAnimKey] = useState(0);
   const [loading, setLoading] = useState(false);
   const [name, setName] = useState("Untitled flowchart");
