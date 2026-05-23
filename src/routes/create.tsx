@@ -170,7 +170,11 @@ function CreatePage() {
             <button onClick={handleSave} disabled={!chart} className="text-sm px-3 py-1.5 rounded-md border border-border hover:bg-accent disabled:opacity-50">
               Save
             </button>
-            <FlowchartExport chart={chart} fileName={name} />
+            {imageResult ? (
+              <ImageDiagramExport canvasRef={imageCanvasRef} fileName={name} disabled={!imageResult} />
+            ) : (
+              <FlowchartExport chart={chart} fileName={name} />
+            )}
           </div>
           <div className="flex-1 bg-zinc-50 ring-1 ring-black/5 rounded-2xl p-6 min-h-[400px] flex items-center justify-center">
             {imageResult ? (
