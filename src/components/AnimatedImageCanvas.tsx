@@ -432,7 +432,7 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
           <g
             key={`hl-seg-${activeSegmentIdx}`}
             filter={`url(#glow-${animationKey ?? "x"})`}
-            className={`kc-highlight-${animationKey ?? "x"}`}
+            opacity={Math.min(1, Math.max(0, (seconds - activeSegment.startMs / 1000) / 0.45))}
             pointerEvents="none"
           >
             {activeSegment.reveal.map((r, i) => {
