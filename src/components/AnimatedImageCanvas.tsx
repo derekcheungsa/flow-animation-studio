@@ -464,16 +464,17 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
 
   useImperativeHandle(ref, () => ({
     getSvg: () => svgRef.current,
-    getDuration: () => timeline.duration,
+    getDuration: () => timelineRef.current.duration,
     setSeconds: (s: number) => {
-      const target = Math.max(0, Math.min(timeline.duration, s));
-      flushSync(() => setT(target / Math.max(timeline.duration, 0.0001)));
+      const dur = timelineRef.current.duration;
+      const target = Math.max(0, Math.min(dur, s));
+      flushSync(() => setT(target / Math.max(dur, 0.0001)));
     },
     renderFrameToCanvas,
     pause: () => { pausedRef.current = true; cancelAnimationFrame(rafRef.current); setPlaying(false); },
     play: () => { pausedRef.current = false; startRef.current = 0; setPlaying(true); },
 
-  }), [timeline.duration, renderFrameToCanvas]);
+  }), []);
 
   useEffect(() => {
     const onChange = () => setIsFullscreen(document.fullscreenElement === stageRef.current);
