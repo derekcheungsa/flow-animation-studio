@@ -425,6 +425,16 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
           opacity={Math.min(1, t * 6) * bgOpacity}
         />
 
+        <image
+          href={imageDataUrl}
+          x={0}
+          y={0}
+          width={vbW}
+          height={vbH}
+          preserveAspectRatio="xMidYMid slice"
+          mask={`url(#${maskId})`}
+        />
+
         {activeSegment && (
           <g filter={`url(#glow-${animationKey ?? "x"})`} className={`kc-highlight-${animationKey ?? "x"}`} pointerEvents="none">
             {activeSegment.reveal.map((r, i) => {
@@ -470,17 +480,6 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
             })}
           </g>
         )}
-
-
-        <image
-          href={imageDataUrl}
-          x={0}
-          y={0}
-          width={vbW}
-          height={vbH}
-          preserveAspectRatio="xMidYMid slice"
-          mask={`url(#${maskId})`}
-        />
 
         {diagram.edges.map((e) => {
           const win = timeline.edgeWindows.get(e.id);
