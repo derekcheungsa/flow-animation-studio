@@ -271,7 +271,7 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
     getDuration: () => timeline.duration,
     setSeconds: (s: number) => {
       const target = Math.max(0, Math.min(timeline.duration, s));
-      setT(target / Math.max(timeline.duration, 0.0001));
+      flushSync(() => setT(target / Math.max(timeline.duration, 0.0001)));
     },
     pause: () => { pausedRef.current = true; cancelAnimationFrame(rafRef.current); setPlaying(false); },
     play: () => { pausedRef.current = false; startRef.current = 0; setPlaying(true); },
