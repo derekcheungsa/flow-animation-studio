@@ -406,12 +406,12 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
         </defs>
 
         <style>{`
-          @keyframes kc-pulse-${animationKey ?? "x"} {
-            0%, 100% { opacity: 0.55; }
-            50% { opacity: 1; }
+          @keyframes kc-fadein-${animationKey ?? "x"} {
+            from { opacity: 0; }
+            to { opacity: 1; }
           }
           .kc-highlight-${animationKey ?? "x"} {
-            animation: kc-pulse-${animationKey ?? "x"} 1.4s ease-in-out infinite;
+            animation: kc-fadein-${animationKey ?? "x"} 0.45s ease-out both;
           }
         `}</style>
 
