@@ -564,4 +564,5 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
       )}
     </div>
   );
-}
+});
+
