@@ -209,7 +209,7 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
   const [arrowDashed, setArrowDashed] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const svgRef = useRef<SVGSVGElement | null>(null);
-  const containerRef = useRef<HTMLDivElement | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const imageElRef = useRef<HTMLImageElement | null>(null);
   const imageLoadRef = useRef<Promise<HTMLImageElement> | null>(null);
@@ -392,6 +392,11 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
     : -1;
   const activeSegment = activeSegmentIdx >= 0 ? scriptTimeline!.segments[activeSegmentIdx] : null;
 
+  const waitForSvgCommit = () =>
+    new Promise<void>((resolve) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+    });
+
   const renderFrameToCanvas = async (
     ctx: CanvasRenderingContext2D,
     options: { width: number; height: number; seconds?: number; backgroundFill?: string }
@@ -405,6 +410,7 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
     if (typeof options.seconds === "number") {
       const target = Math.max(0, Math.min(timeline.duration, options.seconds));
       flushSync(() => setT(target / Math.max(timeline.duration, 0.0001)));
+      await waitForSvgCommit();
     }
 
     const scale = Math.min(options.width / vbW, options.height / vbH);
@@ -465,7 +471,7 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
   }), [timeline.duration, renderFrameToCanvas]);
 
   useEffect(() => {
-    const onChange = () => setIsFullscreen(document.fullscreenElement === containerRef.current);
+    const onChange = () => setIsFullscreen(document.fullscreenElement === stageRef.current);
     document.addEventListener("fullscreenchange", onChange);
     return () => document.removeEventListener("fullscreenchange", onChange);
   }, []);
@@ -474,8 +480,8 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
     try {
       if (document.fullscreenElement) {
         await document.exitFullscreen();
-      } else if (containerRef.current) {
-        await containerRef.current.requestFullscreen();
+      } else if (stageRef.current) {
+        await stageRef.current.requestFullscreen();
       }
     } catch (e) {
       console.error("Fullscreen failed:", e);
@@ -483,11 +489,12 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
   };
 
   return (
-    <div ref={containerRef} className={`${className ?? ""} ${isFullscreen ? "bg-background flex flex-col items-center justify-center p-6" : ""}`}>
+    <div className={className ?? ""}>
+      <div ref={stageRef} className={isFullscreen ? "bg-background flex min-h-screen items-center justify-center p-0" : ""}>
       <svg
         ref={svgRef}
         viewBox={`0 0 ${vbW} ${vbH}`}
-        className="w-full h-full"
+        className={isFullscreen ? "max-h-screen w-auto max-w-screen h-auto" : "w-full h-full"}
         preserveAspectRatio="xMidYMid meet"
       >
         <defs>
@@ -605,6 +612,7 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
           );
         })}
       </svg>
+      </div>
 
       {scriptTimeline && scriptTimeline.segments.length > 0 && (
         <div className="mt-3 space-y-2">
