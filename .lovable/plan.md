@@ -1,40 +1,43 @@
 ## Goal
 
-Make "Export video" on imported image diagrams 5–10× faster by replacing the JS-based `webm-writer` encoder with the browser's hardware-accelerated `VideoEncoder` (WebCodecs), and lower the default frame rate to 24fps.
+Make image-diagram video export continue running at full speed when the browser tab is backgrounded or unfocused.
 
-## Changes
+## Root cause
 
-### 1. `src/components/ImageDiagramExport.tsx` — new encoder pipeline
+`ImageDiagramExport.tsx` paces its frame loop with `requestAnimationFrame`:
 
-- Detect WebCodecs support: `typeof VideoEncoder !== "undefined" && (await VideoEncoder.isConfigSupported({ codec: "avc1.42E01F", width, height, framerate: 24, bitrate: 6_000_000 })).supported`.
-- If supported: encode with `VideoEncoder` + an `mp4-muxer` muxer (pure-JS muxer, no encoding cost — encoding is done by the browser's hardware encoder). Output `.mp4`.
-- If not supported (Firefox without flag, older Safari): keep current `webm-writer` path as fallback. Output `.webm`.
-- Drop default fps from 30 → 24 (≈20% fewer frames).
-- Keep the existing aspect ratio selector, hold frames, progress indicator, and `pause()`/`play()` wrapping unchanged.
+```ts
+await new Promise((r) => requestAnimationFrame(() => r(null)));
+```
 
-### 2. Frame loop improvements (applies to both paths)
+Browsers throttle `requestAnimationFrame` to ~1 Hz (or pause it) in background tabs, so the export crawls or appears to hang when the user switches away.
 
-- Reuse one offscreen `HTMLCanvasElement` (already done).
-- Skip the double `requestAnimationFrame` wait — replace with a single `await new Promise(r => requestAnimationFrame(r))` since `setSeconds()` updates SVG attributes synchronously.
-- For the WebCodecs path, build frames via `new VideoFrame(canvas, { timestamp: f * (1_000_000 / fps) })` and call `encoder.encode(frame)` then `frame.close()`. Flush at end with `await encoder.flush()`.
-- Keyframe every 2 seconds: `encoder.encode(frame, { keyFrame: f % (fps * 2) === 0 })`.
+We don't actually need a paint cycle here — we serialize the SVG to a string with `XMLSerializer` and rasterize it via an offscreen `<img>`. That path doesn't depend on the live SVG being painted to the screen; it only needs the SVG attributes to be updated, which `handle.setSeconds()` does synchronously.
 
-### 3. Dependencies
+## Change
 
-- `bun add mp4-muxer` (small, pure JS, ~15kb).
-- No new TS type packages needed; `mp4-muxer` ships its own types. `VideoEncoder` / `VideoFrame` are in lib.dom.
+### `src/components/ImageDiagramExport.tsx`
 
-### 4. UI
+Replace the rAF yield with a microtask/macrotask yield that isn't throttled in background tabs:
 
-- Button label stays "Export video". Toast on success says "Exported as MP4" or "Exported as WEBM" depending on which path ran.
-- No change to the aspect-ratio `<select>`.
+```ts
+// before
+await new Promise((r) => requestAnimationFrame(() => r(null)));
+
+// after
+await new Promise((r) => setTimeout(r, 0));
+```
+
+`setTimeout(0)` is clamped to ~4ms in background tabs but keeps firing — it does not get throttled to 1 Hz the way rAF does. That's plenty for our purposes since each frame already spends most of its time in `svgToImage` (Blob URL + image decode) and `encoder.encode`.
+
+No other changes. Hold-frame logic, WebCodecs path, WebM fallback, progress UI, and aspect-ratio selector stay as-is.
 
 ## Out of scope
 
-- Not rewriting the SVG→canvas step into a direct canvas renderer (would be the next speedup if WebCodecs alone isn't enough; can revisit).
-- No change to `AnimatedImageCanvas` — its `pause`/`play`/`setSeconds` API already supports this.
-- No change to flowchart export (`FlowchartExport.tsx`).
+- No Web Worker / OffscreenCanvas refactor.
+- No silent-audio keepalive trick (not needed for option 1; revisit if browsers ever throttle `setTimeout` more aggressively).
+- No change to `AnimatedImageCanvas` or `FlowchartExport`.
 
 ## Expected result
 
-For a typical 10-second diagram animation: export time drops from ~60–90s to ~8–15s on Chromium-based browsers, with smaller MP4 output that plays natively everywhere.
+Users can start an export, switch tabs or minimize the window, and the export completes in roughly the same time as a focused tab.

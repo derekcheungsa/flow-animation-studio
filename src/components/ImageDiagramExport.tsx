@@ -110,7 +110,7 @@ export function ImageDiagramExport({ canvasRef, fileName, disabled }: Props) {
       const renderFrame = async (f: number) => {
         const seconds = Math.min(duration, f / fps);
         handle.setSeconds(seconds);
-        await new Promise((r) => requestAnimationFrame(() => r(null)));
+        await new Promise((r) => setTimeout(r, 0));
         const svgStr = serializeSvg(svg, drawW, drawH);
         const img = await svgToImage(svgStr);
         ctx.fillStyle = "#fafafa";
