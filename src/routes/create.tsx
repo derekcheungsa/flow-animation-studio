@@ -40,6 +40,7 @@ function CreatePage() {
   const generate = useServerFn(generateFlowchart);
   const editImage = useServerFn(editImageDiagram);
   const alignScript = useServerFn(alignScriptToDiagram);
+  const synthesize = useServerFn(synthesizeNarration);
   const save = useServerFn(saveProject);
 
   const [chart, setChart] = useState<Flowchart | null>(null);
