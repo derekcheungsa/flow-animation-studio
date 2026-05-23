@@ -349,46 +349,60 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
     ctx.fillRect(0, 0, vbW, vbH);
 
     ctx.save();
-    ctx.globalAlpha = baseImageOpacity;
     ctx.drawImage(sourceImage, 0, 0, vbW, vbH);
     ctx.restore();
 
-    for (const n of diagram.nodes) {
-      const win = timeline.nodeWindows.get(n.id);
-      if (!win) continue;
-      const p = windowProgress(renderSeconds, win.start, win.end);
-      if (p <= 0) continue;
+    // Spotlight dim overlay: dim everything, then punch holes at active node reveals.
+    if (dimAmount > 0) {
+      // Render overlay on an offscreen canvas so destination-out only affects the overlay.
+      const off = document.createElement("canvas");
+      off.width = Math.max(1, Math.round(vbW));
+      off.height = Math.max(1, Math.round(vbH));
+      const octx = off.getContext("2d");
+      if (octx) {
+        octx.fillStyle = `rgba(0,0,0,${dimAmount})`;
+        octx.fillRect(0, 0, vbW, vbH);
 
-      const cx = (n.bbox.x + n.bbox.w / 2) * vbW;
-      const cy = (n.bbox.y + n.bbox.h / 2) * vbH;
-      const fullW = n.bbox.w * vbW;
-      const fullH = n.bbox.h * vbH;
-      const x0 = n.bbox.x * vbW;
-      const y0 = n.bbox.y * vbH;
+        octx.globalCompositeOperation = "destination-out";
+        for (const n of diagram.nodes) {
+          const win = timeline.nodeWindows.get(n.id);
+          if (!win) continue;
+          const p = windowProgress(renderSeconds, win.start, win.end);
+          if (p <= 0) continue;
 
-      let rx = 0, ry = 0, rw = fullW, rh = fullH, rr = Math.min(fullW, fullH) * 0.08;
-      if (revealStyle === "fade") {
-        rx = x0; ry = y0;
-      } else if (revealStyle === "sweep") {
-        rx = x0; ry = y0; rw = fullW * p;
-      } else if (revealStyle === "pop") {
-        const s = Math.max(0, easeOutBack(p));
-        rw = fullW * s; rh = fullH * s;
-        rx = cx - rw / 2; ry = cy - rh / 2;
-        rr = Math.min(Math.abs(rw), Math.abs(rh)) * 0.08;
-      } else {
-        rw = fullW * p; rh = fullH * p;
-        rx = cx - rw / 2; ry = cy - rh / 2;
-        rr = Math.min(rw, rh) * 0.08;
+          const cx = (n.bbox.x + n.bbox.w / 2) * vbW;
+          const cy = (n.bbox.y + n.bbox.h / 2) * vbH;
+          const fullW = n.bbox.w * vbW;
+          const fullH = n.bbox.h * vbH;
+          const x0 = n.bbox.x * vbW;
+          const y0 = n.bbox.y * vbH;
+
+          let rx = 0, ry = 0, rw = fullW, rh = fullH, rr = Math.min(fullW, fullH) * 0.08;
+          let holeAlpha = 1;
+          if (revealStyle === "fade") {
+            rx = x0; ry = y0;
+            holeAlpha = p;
+          } else if (revealStyle === "sweep") {
+            rx = x0; ry = y0; rw = fullW * p;
+          } else if (revealStyle === "pop") {
+            const s = Math.max(0, easeOutBack(p));
+            rw = fullW * s; rh = fullH * s;
+            rx = cx - rw / 2; ry = cy - rh / 2;
+            rr = Math.min(Math.abs(rw), Math.abs(rh)) * 0.08;
+            holeAlpha = Math.min(1, p * 2);
+          } else {
+            rw = fullW * p; rh = fullH * p;
+            rx = cx - rw / 2; ry = cy - rh / 2;
+            rr = Math.min(rw, rh) * 0.08;
+          }
+
+          octx.globalAlpha = holeAlpha;
+          roundedRectPath(octx, rx, ry, Math.max(0, rw), Math.max(0, rh), rr);
+          octx.fill();
+        }
+
+        ctx.drawImage(off, 0, 0, vbW, vbH);
       }
-
-      const opacity = revealStyle === "fade" ? p : revealStyle === "pop" ? Math.min(1, p * 2) : 1;
-      ctx.save();
-      roundedRectPath(ctx, rx, ry, Math.max(0, rw), Math.max(0, rh), rr);
-      ctx.clip();
-      ctx.globalAlpha = opacity;
-      ctx.drawImage(sourceImage, 0, 0, vbW, vbH);
-      ctx.restore();
     }
 
     ctx.save();
