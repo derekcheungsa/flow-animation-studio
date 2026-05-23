@@ -533,30 +533,19 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
           width={vbW}
           height={vbH}
           preserveAspectRatio="xMidYMid slice"
-          opacity={baseImageOpacity}
         />
 
-        {diagram.nodes.map((n) => {
-          const win = timeline.nodeWindows.get(n.id);
-          if (!win) return null;
-          const p = windowProgress(seconds, win.start, win.end);
-          if (p <= 0) return null;
-          // For fade we want partial opacity; other styles fully reveal but the clip shape grows.
-          const opacity = revealStyle === "fade" ? p : revealStyle === "pop" ? Math.min(1, p * 2) : 1;
-          return (
-            <image
-              key={`r-${n.id}`}
-              href={imageDataUrl}
-              x={0}
-              y={0}
-              width={vbW}
-              height={vbH}
-              preserveAspectRatio="xMidYMid slice"
-              clipPath={`url(#${clipPrefix}-${n.id})`}
-              opacity={opacity}
-            />
-          );
-        })}
+        {dimAmount > 0 && (
+          <rect
+            x={0}
+            y={0}
+            width={vbW}
+            height={vbH}
+            fill="black"
+            opacity={dimAmount}
+            mask={`url(#${clipPrefix}-dim-mask)`}
+          />
+        )}
 
 
         {diagram.edges.map((e) => {
