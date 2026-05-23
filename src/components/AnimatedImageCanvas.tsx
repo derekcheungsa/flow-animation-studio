@@ -44,6 +44,13 @@ export function AnimatedImageCanvas({
   const [t, setT] = useState(0);
   const [playing, setPlaying] = useState(true);
   const [bgOpacity, setBgOpacity] = useState(0.6);
+  const [speedInternal, setSpeedInternal] = useState(1);
+  const speed = speedProp ?? speedInternal;
+  const setSpeed = (s: number) => {
+    const clamped = Math.max(0.1, Math.min(4, s));
+    if (onSpeedChange) onSpeedChange(clamped);
+    else setSpeedInternal(clamped);
+  };
   const rafRef = useRef<number>(0);
   const startRef = useRef<number>(0);
 
