@@ -12,7 +12,7 @@ import { AnimatedImageCanvas } from "@/components/AnimatedImageCanvas";
 import { SAMPLE_CHART, getTemplate } from "@/lib/flowchart/templates";
 import type { Flowchart } from "@/lib/flowchart/types";
 import type { ImageExtractResult } from "@/lib/flowchart/image-diagram";
-import { generateFlowchart } from "@/lib/flowchart/ai.functions";
+import { generateFlowchart, editImageDiagram } from "@/lib/flowchart/ai.functions";
 import { saveProject } from "@/lib/flowchart/projects.functions";
 import { supabase } from "@/integrations/supabase/client";
 
