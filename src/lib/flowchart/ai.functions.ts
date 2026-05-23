@@ -351,17 +351,23 @@ export const extractFlowchartFromImage = createServerFn({ method: "POST" })
     }
   });
 
-const EDIT_IMAGE_SYSTEM = `You edit an existing image-based diagram. You receive the current diagram JSON (nodes with bboxes, edges with polyline points, in normalized [0,1] image coordinates) and a user instruction.
+const EDIT_IMAGE_SYSTEM = `You edit an image-based diagram. You receive the original image plus the current diagram JSON (nodes with bboxes, edges with polyline points, in normalized [0,1] image coordinates) and a user instruction.
 
 Rules:
-- PRESERVE every node's "bbox" and every edge's "points" EXACTLY — they're anchored to the underlying image.
-- You MAY change: node "label", node "shape", edge "from"/"to" (must reference existing node ids), the diagram "title", and add/remove edges between existing nodes.
-- You MAY NOT add or remove nodes — node geometry is fixed.
-- Preserve all node ids. Keep edge ids stable; new edges get fresh ids (e10, e11…).
+- PRESERVE existing nodes' bboxes and existing edges' points EXACTLY when keeping them — they're anchored to the image. Reuse the same ids.
+- You MAY add NEW nodes for shapes visible in the image that aren't in the current diagram. For each new node, give it a tight bbox {x,y,w,h} in normalized [0,1] coords by looking at the image, a fresh id (e.g. n10, n11…), and an optional short label.
+- You MAY add NEW edges (with fresh ids e10, e11…) and provide a polyline of 2-6 points tracing the arrow in the image; last point = arrowhead tip.
+- You MAY change labels, shapes, and edge from/to (must reference node ids you emit).
+- You MAY remove edges. Do not remove existing nodes unless explicitly asked.
 - Output ONLY by calling emit_image_diagram with the full updated diagram.`;
 
 export const editImageDiagram = createServerFn({ method: "POST" })
-  .inputValidator((input: { prompt: string; current: unknown }) => input)
+  .inputValidator((input: { prompt: string; current: unknown; imageDataUrl: string }) => {
+    if (!input?.imageDataUrl?.startsWith("data:image/")) {
+      throw new Error("imageDataUrl must be a data URL of an image");
+    }
+    return input;
+  })
   .handler(async ({ data }) => {
     const apiKey = process.env.LOVABLE_API_KEY;
     if (!apiKey) return { ok: false as const, error: "AI is not configured." };
@@ -377,7 +383,13 @@ export const editImageDiagram = createServerFn({ method: "POST" })
           model: "google/gemini-3.5-flash",
           messages: [
             { role: "system", content: EDIT_IMAGE_SYSTEM },
-            { role: "user", content: `Current diagram JSON:\n${JSON.stringify(current.data)}\n\nInstruction:\n${data.prompt}` },
+            {
+              role: "user",
+              content: [
+                { type: "text", text: `Current diagram JSON:\n${JSON.stringify(current.data)}\n\nInstruction:\n${data.prompt}` },
+                { type: "image_url", image_url: { url: data.imageDataUrl } },
+              ],
+            },
           ],
           tools: IMAGE_DIAGRAM_TOOLS,
           tool_choice: { type: "function", function: { name: "emit_image_diagram" } },
@@ -401,29 +413,32 @@ export const editImageDiagram = createServerFn({ method: "POST" })
         return { ok: false as const, error: "AI output was invalid. Try rephrasing." };
       }
 
-      // Lock geometry to original: reuse bboxes by node id; reuse polylines by edge id.
+      // Lock geometry for known ids; allow new ids with AI-supplied (clamped) geometry.
       const origNodes = new Map(current.data.nodes.map((n) => [n.id, n]));
-      const lockedNodes = parsed.data.nodes
-        .filter((n) => origNodes.has(n.id))
-        .map((n) => ({ ...n, bbox: origNodes.get(n.id)!.bbox }));
-      for (const [id, n] of origNodes) {
-        if (!lockedNodes.find((x) => x.id === id)) lockedNodes.push(n);
-      }
-      const ids = new Set(lockedNodes.map((n) => n.id));
+      const nodes = parsed.data.nodes.map((n) => {
+        const orig = origNodes.get(n.id);
+        const bbox = orig
+          ? orig.bbox
+          : {
+              x: clamp01(n.bbox.x),
+              y: clamp01(n.bbox.y),
+              w: clamp01(n.bbox.w),
+              h: clamp01(n.bbox.h),
+            };
+        return { ...n, bbox };
+      });
+      const ids = new Set(nodes.map((n) => n.id));
       const origEdges = new Map(current.data.edges.map((e) => [e.id, e]));
       const edges = parsed.data.edges
         .filter((e) => ids.has(e.from) && ids.has(e.to))
         .map((e) => {
           const orig = origEdges.get(e.id);
           if (orig) return { ...e, points: orig.points };
-          const fromN = lockedNodes.find((n) => n.id === e.from)!;
-          const toN = lockedNodes.find((n) => n.id === e.to)!;
-          const fc = { x: fromN.bbox.x + fromN.bbox.w / 2, y: fromN.bbox.y + fromN.bbox.h / 2 };
-          const tc = { x: toN.bbox.x + toN.bbox.w / 2, y: toN.bbox.y + toN.bbox.h / 2 };
-          return { ...e, points: [fc, tc] };
+          const pts = e.points.map((p) => ({ x: clamp01(p.x), y: clamp01(p.y) }));
+          return { ...e, points: pts };
         });
 
-      return { ok: true as const, diagram: { ...parsed.data, nodes: lockedNodes, edges } };
+      return { ok: true as const, diagram: { ...parsed.data, nodes, edges } };
     } catch (err) {
       console.error("editImageDiagram error", err);
       return { ok: false as const, error: "Network error. Try again." };
