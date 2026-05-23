@@ -490,8 +490,6 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
                 rx = cx - rw / 2; ry = cy - rh / 2;
                 rr = Math.min(rw, rh) * 0.08;
               }
-              const fillLevel = Math.round(holeAlpha * 255);
-              const fill = `rgb(${fillLevel},${fillLevel},${fillLevel})`;
               return (
                 <rect
                   key={`hole-${n.id}`}
@@ -503,7 +501,6 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
                   ry={rr}
                   fill="black"
                   fillOpacity={holeAlpha}
-                  style={{ fill }}
                 />
               );
             })}
