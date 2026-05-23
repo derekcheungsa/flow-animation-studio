@@ -392,7 +392,26 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
           >
             <path d="M 0 0 L 10 5 L 0 10 z" fill={arrowColor} />
           </marker>
+
+          <filter id={`glow-${animationKey ?? "x"}`} x="-50%" y="-50%" width="200%" height="200%">
+            <feGaussianBlur stdDeviation={Math.max(4, vbH * 0.012)} result="blur" />
+            <feMerge>
+              <feMergeNode in="blur" />
+              <feMergeNode in="blur" />
+              <feMergeNode in="SourceGraphic" />
+            </feMerge>
+          </filter>
         </defs>
+
+        <style>{`
+          @keyframes kc-pulse-${animationKey ?? "x"} {
+            0%, 100% { opacity: 0.55; }
+            50% { opacity: 1; }
+          }
+          .kc-highlight-${animationKey ?? "x"} {
+            animation: kc-pulse-${animationKey ?? "x"} 1.4s ease-in-out infinite;
+          }
+        `}</style>
 
         <rect x={0} y={0} width={vbW} height={vbH} fill="hsl(var(--muted, 0 0% 96%))" />
 
