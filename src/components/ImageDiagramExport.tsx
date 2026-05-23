@@ -325,8 +325,10 @@ export function ImageDiagramExport({ canvasRef, fileName, disabled, audioBlob, a
       const a = document.createElement("a");
       a.href = url;
       a.download = `${fileName.replace(/[^a-z0-9-_]+/gi, "-")}.${ext}`;
+      document.body.appendChild(a);
       a.click();
-      URL.revokeObjectURL(url);
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
       toast.success(`Exported as ${ext.toUpperCase()}`);
     } catch (e) {
       console.error("Export failed:", e);
