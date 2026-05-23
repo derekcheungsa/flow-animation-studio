@@ -1,45 +1,40 @@
 ## Goal
 
-Let you paste the YouTube script that goes with the diagram, and have the animation follow the script — each node/arrow reveals when its corresponding sentence is spoken, in the order the script mentions it.
+Make "Export video" on imported image diagrams 5–10× faster by replacing the JS-based `webm-writer` encoder with the browser's hardware-accelerated `VideoEncoder` (WebCodecs), and lower the default frame rate to 24fps.
 
-## How it will work
+## Changes
 
-1. **Script panel.** Add a "Narration script" textarea above the chat sidebar (collapsible, persists per project). One paragraph or many — line breaks are treated as natural pauses.
+### 1. `src/components/ImageDiagramExport.tsx` — new encoder pipeline
 
-2. **AI alignment step.** When a script is present and a diagram is loaded, a new server function `alignScriptToDiagram` sends the script + the list of node ids/labels + edge ids (from→to) to Lovable AI (Gemini 3 Flash). The model returns a timeline:
+- Detect WebCodecs support: `typeof VideoEncoder !== "undefined" && (await VideoEncoder.isConfigSupported({ codec: "avc1.42E01F", width, height, framerate: 24, bitrate: 6_000_000 })).supported`.
+- If supported: encode with `VideoEncoder` + an `mp4-muxer` muxer (pure-JS muxer, no encoding cost — encoding is done by the browser's hardware encoder). Output `.mp4`.
+- If not supported (Firefox without flag, older Safari): keep current `webm-writer` path as fallback. Output `.webm`.
+- Drop default fps from 30 → 24 (≈20% fewer frames).
+- Keep the existing aspect ratio selector, hold frames, progress indicator, and `pause()`/`play()` wrapping unchanged.
 
-   ```
-   segments: [
-     { text: "First, the user signs up...", startMs, endMs,
-       reveal: [{ kind: "node", id: "n1" }] },
-     { text: "...which triggers a verification email.",
-       reveal: [{ kind: "edge", id: "e1" }, { kind: "node", id: "n2" }] },
-     ...
-   ]
-   ```
+### 2. Frame loop improvements (applies to both paths)
 
-   Timing is estimated from word count at a configurable words-per-minute (default 160 wpm). No audio file required in this iteration.
+- Reuse one offscreen `HTMLCanvasElement` (already done).
+- Skip the double `requestAnimationFrame` wait — replace with a single `await new Promise(r => requestAnimationFrame(r))` since `setSeconds()` updates SVG attributes synchronously.
+- For the WebCodecs path, build frames via `new VideoFrame(canvas, { timestamp: f * (1_000_000 / fps) })` and call `encoder.encode(frame)` then `frame.close()`. Flush at end with `await encoder.flush()`.
+- Keyframe every 2 seconds: `encoder.encode(frame, { keyFrame: f % (fps * 2) === 0 })`.
 
-3. **Canvas uses script timeline when present.** `AnimatedImageCanvas` gets a new optional `scriptTimeline` prop. When set, it overrides the current `revealOrder` logic: each node/edge window is taken straight from the script segment that reveals it (with a small fade-in `nodeDur`/`edgeDur` inside the segment). When absent, current behavior is unchanged.
+### 3. Dependencies
 
-4. **Live caption + scrubber.** Below the canvas, show the currently-spoken sentence as a subtitle, and a thin progress bar broken into segments so you can see which sentence is playing. Clicking a segment jumps to it.
+- `bun add mp4-muxer` (small, pure JS, ~15kb).
+- No new TS type packages needed; `mp4-muxer` ships its own types. `VideoEncoder` / `VideoFrame` are in lib.dom.
 
-5. **Re-align trigger.** Buttons: "Align to script" (runs alignment), "Clear script" (reverts to current timing). Editing the script marks the alignment stale and shows a re-align prompt.
+### 4. UI
 
-## Out of scope (for this iteration)
+- Button label stays "Export video". Toast on success says "Exported as MP4" or "Exported as WEBM" depending on which path ran.
+- No change to the aspect-ratio `<select>`.
 
-- Uploading actual narration audio / TTS playback / lip-syncing to a real audio file. Easy follow-up once the timeline exists.
-- Saving the script with the project to Supabase.
-- Per-word highlighting.
+## Out of scope
 
-## Files
+- Not rewriting the SVG→canvas step into a direct canvas renderer (would be the next speedup if WebCodecs alone isn't enough; can revisit).
+- No change to `AnimatedImageCanvas` — its `pause`/`play`/`setSeconds` API already supports this.
+- No change to flowchart export (`FlowchartExport.tsx`).
 
-- edit `src/lib/flowchart/image-diagram.ts` — add `ScriptSegment` / `ScriptTimeline` types.
-- edit `src/lib/flowchart/ai.functions.ts` — add `alignScriptToDiagram` server fn (tool-calling for structured output).
-- add `src/components/ScriptPanel.tsx` — textarea + wpm + Align/Clear buttons, caption strip.
-- edit `src/components/AnimatedImageCanvas.tsx` — accept `scriptTimeline`, use it to build `nodeWindows`/`edgeWindows` and total duration; render caption + segment scrubber.
-- edit `src/routes/create.tsx` — hold `script`, `scriptTimeline` state; mount `ScriptPanel`; pass timeline to canvas.
+## Expected result
 
-## Open question
-
-Do you also want a way to **upload an MP3 of your narration** and have the animation play in sync with the audio (with real timestamps), or is text-only with estimated timing enough for now?
+For a typical 10-second diagram animation: export time drops from ~60–90s to ~8–15s on Chromium-based browsers, with smaller MP4 output that plays natively everywhere.
