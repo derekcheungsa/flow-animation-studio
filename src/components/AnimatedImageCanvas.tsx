@@ -312,6 +312,7 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
   const aspect = imgSize ? imgSize.h / imgSize.w : 0.6;
   const vbW = VB;
   const vbH = VB * aspect;
+  const baseImageOpacity = Math.max(0, Math.min(1, bgOpacity * 0.4));
   const clipPrefix = `clip-${animationKey ?? "x"}`;
   const arrowId = `arr-${animationKey ?? "x"}`;
   const baseStrokeW = Math.max(2.5, vbH * 0.006) * arrowWidth;
@@ -348,7 +349,7 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
     ctx.fillRect(0, 0, vbW, vbH);
 
     ctx.save();
-    ctx.globalAlpha = bgOpacity;
+    ctx.globalAlpha = baseImageOpacity;
     ctx.drawImage(sourceImage, 0, 0, vbW, vbH);
     ctx.restore();
 
@@ -502,7 +503,7 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
           width={vbW}
           height={vbH}
           preserveAspectRatio="xMidYMid slice"
-          opacity={bgOpacity}
+          opacity={baseImageOpacity}
         />
 
         {diagram.nodes.map((n) => {
