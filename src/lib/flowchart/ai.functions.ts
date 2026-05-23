@@ -350,3 +350,82 @@ export const extractFlowchartFromImage = createServerFn({ method: "POST" })
       return { ok: false as const, error: "Network error. Try again." };
     }
   });
+
+const EDIT_IMAGE_SYSTEM = `You edit an existing image-based diagram. You receive the current diagram JSON (nodes with bboxes, edges with polyline points, in normalized [0,1] image coordinates) and a user instruction.
+
+Rules:
+- PRESERVE every node's "bbox" and every edge's "points" EXACTLY — they're anchored to the underlying image.
+- You MAY change: node "label", node "shape", edge "from"/"to" (must reference existing node ids), the diagram "title", and add/remove edges between existing nodes.
+- You MAY NOT add or remove nodes — node geometry is fixed.
+- Preserve all node ids. Keep edge ids stable; new edges get fresh ids (e10, e11…).
+- Output ONLY by calling emit_image_diagram with the full updated diagram.`;
+
+export const editImageDiagram = createServerFn({ method: "POST" })
+  .inputValidator((input: { prompt: string; current: unknown }) => input)
+  .handler(async ({ data }) => {
+    const apiKey = process.env.LOVABLE_API_KEY;
+    if (!apiKey) return { ok: false as const, error: "AI is not configured." };
+
+    const current = ImageDiagramSchema.safeParse(data.current);
+    if (!current.success) return { ok: false as const, error: "Current diagram is invalid." };
+
+    try {
+      const res = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: "google/gemini-3.5-flash",
+          messages: [
+            { role: "system", content: EDIT_IMAGE_SYSTEM },
+            { role: "user", content: `Current diagram JSON:\n${JSON.stringify(current.data)}\n\nInstruction:\n${data.prompt}` },
+          ],
+          tools: IMAGE_DIAGRAM_TOOLS,
+          tool_choice: { type: "function", function: { name: "emit_image_diagram" } },
+        }),
+      });
+
+      if (res.status === 429) return { ok: false as const, error: "Rate limit hit — try again in a moment." };
+      if (res.status === 402) return { ok: false as const, error: "AI credits exhausted. Add credits in Settings → Workspace → Usage." };
+      if (!res.ok) {
+        const text = await res.text();
+        console.error("editImageDiagram error", res.status, text);
+        return { ok: false as const, error: "Edit failed. Try again." };
+      }
+
+      const body = await res.json();
+      const argsStr = body?.choices?.[0]?.message?.tool_calls?.[0]?.function?.arguments;
+      if (!argsStr) return { ok: false as const, error: "AI returned no result." };
+      const parsed = ImageDiagramSchema.safeParse(JSON.parse(argsStr));
+      if (!parsed.success) {
+        console.error("Invalid edited diagram", parsed.error);
+        return { ok: false as const, error: "AI output was invalid. Try rephrasing." };
+      }
+
+      // Lock geometry to original: reuse bboxes by node id; reuse polylines by edge id.
+      const origNodes = new Map(current.data.nodes.map((n) => [n.id, n]));
+      const lockedNodes = parsed.data.nodes
+        .filter((n) => origNodes.has(n.id))
+        .map((n) => ({ ...n, bbox: origNodes.get(n.id)!.bbox }));
+      for (const [id, n] of origNodes) {
+        if (!lockedNodes.find((x) => x.id === id)) lockedNodes.push(n);
+      }
+      const ids = new Set(lockedNodes.map((n) => n.id));
+      const origEdges = new Map(current.data.edges.map((e) => [e.id, e]));
+      const edges = parsed.data.edges
+        .filter((e) => ids.has(e.from) && ids.has(e.to))
+        .map((e) => {
+          const orig = origEdges.get(e.id);
+          if (orig) return { ...e, points: orig.points };
+          const fromN = lockedNodes.find((n) => n.id === e.from)!;
+          const toN = lockedNodes.find((n) => n.id === e.to)!;
+          const fc = { x: fromN.bbox.x + fromN.bbox.w / 2, y: fromN.bbox.y + fromN.bbox.h / 2 };
+          const tc = { x: toN.bbox.x + toN.bbox.w / 2, y: toN.bbox.y + toN.bbox.h / 2 };
+          return { ...e, points: [fc, tc] };
+        });
+
+      return { ok: true as const, diagram: { ...parsed.data, nodes: lockedNodes, edges } };
+    } catch (err) {
+      console.error("editImageDiagram error", err);
+      return { ok: false as const, error: "Network error. Try again." };
+    }
+  });

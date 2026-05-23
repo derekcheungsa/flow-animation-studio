@@ -12,7 +12,7 @@ import { AnimatedImageCanvas } from "@/components/AnimatedImageCanvas";
 import { SAMPLE_CHART, getTemplate } from "@/lib/flowchart/templates";
 import type { Flowchart } from "@/lib/flowchart/types";
 import type { ImageExtractResult } from "@/lib/flowchart/image-diagram";
-import { generateFlowchart } from "@/lib/flowchart/ai.functions";
+import { generateFlowchart, editImageDiagram } from "@/lib/flowchart/ai.functions";
 import { saveProject } from "@/lib/flowchart/projects.functions";
 import { supabase } from "@/integrations/supabase/client";
 
@@ -32,6 +32,7 @@ function CreatePage() {
   const search = useSearch({ from: "/create" });
   const navigate = useNavigate();
   const generate = useServerFn(generateFlowchart);
+  const editImage = useServerFn(editImageDiagram);
   const save = useServerFn(saveProject);
 
   const [chart, setChart] = useState<Flowchart | null>(null);
@@ -84,9 +85,16 @@ function CreatePage() {
     if (!prompt.trim()) return;
     setLoading(true);
     try {
+      // If an imported image is active, edit its diagram in-place (preserves bboxes/background).
+      if (imageResult) {
+        const res = await editImage({ data: { prompt, current: imageResult.diagram } });
+        if (!res.ok) { toast.error(res.error); return; }
+        setImageResult({ imageDataUrl: imageResult.imageDataUrl, diagram: res.diagram });
+        setAnimKey((k) => k + 1);
+        return;
+      }
       const res = await generate({ data: { prompt, currentChart: chart } });
       if (!res.ok) { toast.error(res.error); return; }
-      setImageResult(null);
       setChart(res.chart);
       setAnimKey((k) => k + 1);
       if (!chart && res.chart.title) setName(res.chart.title);
