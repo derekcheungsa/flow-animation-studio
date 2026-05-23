@@ -657,6 +657,13 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
             >
               {settingsOpen ? "Hide settings" : "Customize"}
             </button>
+            <button
+              onClick={toggleFullscreen}
+              className="px-2 py-1 rounded border border-border hover:bg-accent"
+              title="Toggle fullscreen (useful for screen recording)"
+            >
+              {isFullscreen ? "Exit fullscreen" : "Fullscreen"}
+            </button>
             <span className="ml-auto">
               {seconds.toFixed(1)}s / {timeline.duration.toFixed(1)}s
             </span>
