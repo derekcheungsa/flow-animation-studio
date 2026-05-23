@@ -24,3 +24,22 @@ export interface ImageExtractResult {
   imageDataUrl: string;
   diagram: ImageDiagram;
 }
+
+export interface ScriptRevealRef {
+  kind: "node" | "edge";
+  id: string;
+}
+
+export interface ScriptSegment {
+  text: string;
+  startMs: number;
+  endMs: number;
+  reveal: ScriptRevealRef[];
+}
+
+export interface ScriptTimeline {
+  wpm: number;
+  totalMs: number;
+  segments: ScriptSegment[];
+}
+
