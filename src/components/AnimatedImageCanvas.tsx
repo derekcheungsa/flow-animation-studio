@@ -209,6 +209,8 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
   const [arrowDashed, setArrowDashed] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const imageElRef = useRef<HTMLImageElement | null>(null);
   const imageLoadRef = useRef<Promise<HTMLImageElement> | null>(null);
 
@@ -394,102 +396,48 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
     ctx: CanvasRenderingContext2D,
     options: { width: number; height: number; seconds?: number; backgroundFill?: string }
   ) => {
-    const sourceImage = imageElRef.current ?? await imageLoadRef.current;
-    if (!sourceImage) throw new Error("Diagram image not ready");
+    // Render export by serializing the live SVG to an image and drawing it on
+    // the canvas. Guarantees the export is pixel-identical to the preview.
+    await imageLoadRef.current;
+    const svg = svgRef.current;
+    if (!svg) throw new Error("SVG not ready");
 
-    const renderSeconds = Math.max(0, Math.min(timeline.duration, options.seconds ?? seconds));
+    if (typeof options.seconds === "number") {
+      const target = Math.max(0, Math.min(timeline.duration, options.seconds));
+      flushSync(() => setT(target / Math.max(timeline.duration, 0.0001)));
+    }
+
     const scale = Math.min(options.width / vbW, options.height / vbH);
     const drawW = vbW * scale;
     const drawH = vbH * scale;
     const drawX = (options.width - drawW) / 2;
     const drawY = (options.height - drawH) / 2;
 
-    ctx.save();
-    ctx.clearRect(0, 0, options.width, options.height);
-    ctx.fillStyle = options.backgroundFill ?? "#fafafa";
-    ctx.fillRect(0, 0, options.width, options.height);
-    ctx.translate(drawX, drawY);
-    ctx.scale(scale, scale);
+    const clone = svg.cloneNode(true) as SVGSVGElement;
+    clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+    clone.setAttribute("xmlns:xlink", "http://www.w3.org/1999/xlink");
+    clone.setAttribute("width", String(vbW));
+    clone.setAttribute("height", String(vbH));
 
-    ctx.fillStyle = options.backgroundFill ?? "#f5f5f5";
-    ctx.fillRect(0, 0, vbW, vbH);
+    const serialized = new XMLSerializer().serializeToString(clone);
+    const svgBlob = new Blob([serialized], { type: "image/svg+xml;charset=utf-8" });
+    const url = URL.createObjectURL(svgBlob);
+    try {
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const i = new Image();
+        i.onload = () => resolve(i);
+        i.onerror = () => reject(new Error("Failed to rasterize SVG frame"));
+        i.src = url;
+      });
 
-    ctx.save();
-    ctx.drawImage(sourceImage, 0, 0, vbW, vbH);
-    ctx.restore();
-
-    // Spotlight dim overlay: dim everything, then punch holes at active node reveals.
-    if (dimAmount > 0) {
-      // Render overlay on an offscreen canvas so destination-out only affects the overlay.
-      const off = document.createElement("canvas");
-      off.width = Math.max(1, Math.round(vbW));
-      off.height = Math.max(1, Math.round(vbH));
-      const octx = off.getContext("2d");
-      if (octx) {
-        octx.fillStyle = `rgba(0,0,0,${dimAmount})`;
-        octx.fillRect(0, 0, vbW, vbH);
-
-        octx.globalCompositeOperation = "destination-out";
-        for (const n of diagram.nodes) {
-          const win = timeline.nodeWindows.get(n.id);
-          if (!win) continue;
-          const p = windowProgress(renderSeconds, win.start, win.end);
-          const revealRect = getRevealRect(n.bbox, p, revealStyle, vbW, vbH);
-          if (!revealRect) continue;
-
-          octx.globalAlpha = revealRect.alpha;
-          roundedRectPath(octx, revealRect.x, revealRect.y, revealRect.width, revealRect.height, revealRect.radius);
-          octx.fill();
-        }
-
-        ctx.drawImage(off, 0, 0, vbW, vbH);
-      }
+      ctx.save();
+      ctx.fillStyle = options.backgroundFill ?? "#fafafa";
+      ctx.fillRect(0, 0, options.width, options.height);
+      ctx.drawImage(img, drawX, drawY, drawW, drawH);
+      ctx.restore();
+    } finally {
+      URL.revokeObjectURL(url);
     }
-
-    ctx.save();
-    ctx.lineCap = "round";
-    ctx.lineJoin = "round";
-    for (const n of diagram.nodes) {
-      const win = timeline.nodeWindows.get(n.id);
-      if (!win) continue;
-      const p = windowProgress(renderSeconds, win.start, win.end);
-      const revealRect = getRevealRect(n.bbox, p, revealStyle, vbW, vbH);
-      if (!revealRect) continue;
-
-      const pad = Math.max(8, Math.min(revealRect.width, revealRect.height) * 0.08);
-      ctx.globalAlpha = 0.2 + revealRect.alpha * 0.65;
-      ctx.strokeStyle = "#ffffff";
-      ctx.lineWidth = Math.max(4, vbH * 0.006);
-      roundedRectPath(
-        ctx,
-        revealRect.x - pad,
-        revealRect.y - pad,
-        revealRect.width + pad * 2,
-        revealRect.height + pad * 2,
-        revealRect.radius + pad,
-      );
-      ctx.stroke();
-    }
-    ctx.restore();
-
-    ctx.save();
-    ctx.lineCap = "round";
-    ctx.lineJoin = "round";
-    ctx.strokeStyle = arrowColor;
-    ctx.fillStyle = arrowColor;
-    ctx.lineWidth = baseStrokeW;
-    ctx.setLineDash(arrowDashed ? [baseStrokeW * 4, baseStrokeW * 3] : []);
-    for (const e of diagram.edges) {
-      const win = timeline.edgeWindows.get(e.id);
-      if (!win) continue;
-      const p = windowProgress(renderSeconds, win.start, win.end);
-      if (p <= 0) continue;
-      drawPolyline(ctx, e.points, vbW, vbH, p);
-      ctx.stroke();
-      if (p >= 0.98) drawArrowHead(ctx, e.points, vbW, vbH, arrowColor, Math.max(6, baseStrokeW * 2.4));
-    }
-    ctx.restore();
-    ctx.restore();
   };
 
 
@@ -516,8 +464,26 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
 
   }), [timeline.duration, renderFrameToCanvas]);
 
+  useEffect(() => {
+    const onChange = () => setIsFullscreen(document.fullscreenElement === containerRef.current);
+    document.addEventListener("fullscreenchange", onChange);
+    return () => document.removeEventListener("fullscreenchange", onChange);
+  }, []);
+
+  const toggleFullscreen = async () => {
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+      } else if (containerRef.current) {
+        await containerRef.current.requestFullscreen();
+      }
+    } catch (e) {
+      console.error("Fullscreen failed:", e);
+    }
+  };
+
   return (
-    <div className={className}>
+    <div ref={containerRef} className={`${className ?? ""} ${isFullscreen ? "bg-background flex flex-col items-center justify-center p-6" : ""}`}>
       <svg
         ref={svgRef}
         viewBox={`0 0 ${vbW} ${vbH}`}
@@ -690,6 +656,13 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
               className="px-2 py-1 rounded border border-border hover:bg-accent"
             >
               {settingsOpen ? "Hide settings" : "Customize"}
+            </button>
+            <button
+              onClick={toggleFullscreen}
+              className="px-2 py-1 rounded border border-border hover:bg-accent"
+              title="Toggle fullscreen (useful for screen recording)"
+            >
+              {isFullscreen ? "Exit fullscreen" : "Fullscreen"}
             </button>
             <span className="ml-auto">
               {seconds.toFixed(1)}s / {timeline.duration.toFixed(1)}s
