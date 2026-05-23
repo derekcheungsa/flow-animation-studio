@@ -395,7 +395,6 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
     ctx.lineJoin = "round";
     ctx.strokeStyle = arrowColor;
     ctx.fillStyle = arrowColor;
-    ctx.strokeWidth = baseStrokeW;
     ctx.lineWidth = baseStrokeW;
     ctx.setLineDash(arrowDashed ? [baseStrokeW * 4, baseStrokeW * 3] : []);
     for (const e of diagram.edges) {
