@@ -573,20 +573,19 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
           const revealRect = getRevealRect(n.bbox, p, revealStyle, vbW, vbH);
           if (!revealRect) return null;
 
-          const pad = Math.max(8, Math.min(revealRect.width, revealRect.height) * 0.08);
           return (
             <rect
               key={`halo-${n.id}`}
-              x={revealRect.x - pad}
-              y={revealRect.y - pad}
-              width={revealRect.width + pad * 2}
-              height={revealRect.height + pad * 2}
-              rx={revealRect.radius + pad}
-              ry={revealRect.radius + pad}
+              x={revealRect.x}
+              y={revealRect.y}
+              width={revealRect.width}
+              height={revealRect.height}
+              rx={revealRect.radius}
+              ry={revealRect.radius}
               fill="none"
               stroke="white"
-              strokeWidth={Math.max(4, vbH * 0.006)}
-              opacity={0.2 + revealRect.alpha * 0.65}
+              strokeWidth={Math.max(2, vbH * 0.004)}
+              opacity={0.15 + revealRect.alpha * 0.5}
             />
           );
         })}
