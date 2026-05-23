@@ -99,8 +99,6 @@ export function ImageDiagramExport({ canvasRef, fileName, disabled, audioBlob, a
 
       const renderFrame = async (f: number) => {
         const seconds = Math.min(visualDuration, f / fps);
-        handle.setSeconds(seconds);
-        await new Promise((r) => setTimeout(r, 0));
         await handle.renderFrameToCanvas(ctx, { width: outW, height: outH, seconds, backgroundFill: "#fafafa" });
       };
 
@@ -273,7 +271,6 @@ export function ImageDiagramExport({ canvasRef, fileName, disabled, audioBlob, a
             const elapsed = performance.now() - startMs;
             if (elapsed >= durationMs) { resolve(); return; }
             const seconds = Math.min(visualDuration, elapsed / 1000);
-            handle.setSeconds(seconds);
             await handle.renderFrameToCanvas(ctx, { width: outW, height: outH, seconds, backgroundFill: "#fafafa" });
             setProgress(Math.min(0.99, elapsed / durationMs));
             requestAnimationFrame(tick);
