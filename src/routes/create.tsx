@@ -1,5 +1,5 @@
 import { createFileRoute, Link, useNavigate, useSearch } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { toast } from "sonner";
 import { useServerFn } from "@tanstack/react-start";
@@ -8,7 +8,8 @@ import { FlowchartCanvas } from "@/components/FlowchartCanvas";
 import { FlowchartChat } from "@/components/FlowchartChat";
 import { FlowchartExport } from "@/components/FlowchartExport";
 import { DiagramUploader } from "@/components/DiagramUploader";
-import { AnimatedImageCanvas } from "@/components/AnimatedImageCanvas";
+import { AnimatedImageCanvas, type AnimatedImageCanvasHandle } from "@/components/AnimatedImageCanvas";
+import { ImageDiagramExport } from "@/components/ImageDiagramExport";
 import { ScriptPanel } from "@/components/ScriptPanel";
 import { SAMPLE_CHART, getTemplate } from "@/lib/flowchart/templates";
 import type { Flowchart } from "@/lib/flowchart/types";
@@ -51,6 +52,7 @@ function CreatePage() {
   const [scriptTimeline, setScriptTimeline] = useState<ScriptTimeline | null>(null);
   const [alignedScript, setAlignedScript] = useState<string>("");
   const [aligning, setAligning] = useState(false);
+  const imageCanvasRef = useRef<AnimatedImageCanvasHandle | null>(null);
 
 
   useEffect(() => {
@@ -168,11 +170,16 @@ function CreatePage() {
             <button onClick={handleSave} disabled={!chart} className="text-sm px-3 py-1.5 rounded-md border border-border hover:bg-accent disabled:opacity-50">
               Save
             </button>
-            <FlowchartExport chart={chart} fileName={name} />
+            {imageResult ? (
+              <ImageDiagramExport canvasRef={imageCanvasRef} fileName={name} disabled={!imageResult} />
+            ) : (
+              <FlowchartExport chart={chart} fileName={name} />
+            )}
           </div>
           <div className="flex-1 bg-zinc-50 ring-1 ring-black/5 rounded-2xl p-6 min-h-[400px] flex items-center justify-center">
             {imageResult ? (
               <AnimatedImageCanvas
+                ref={imageCanvasRef}
                 imageDataUrl={imageResult.imageDataUrl}
                 diagram={imageResult.diagram}
                 loop

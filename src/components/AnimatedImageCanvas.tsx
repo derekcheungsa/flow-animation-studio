@@ -1,6 +1,14 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { windowProgress } from "@/lib/flowchart/layout";
 import type { ImageDiagram, ScriptTimeline } from "@/lib/flowchart/image-diagram";
+
+export interface AnimatedImageCanvasHandle {
+  getSvg: () => SVGSVGElement | null;
+  getDuration: () => number;
+  setSeconds: (s: number) => void;
+  pause: () => void;
+  play: () => void;
+}
 
 type RevealStyle = "grow" | "fade" | "sweep" | "pop";
 type RevealOrder = "sequential" | "all" | "top-down" | "random";
@@ -41,7 +49,7 @@ function easeOutBack(p: number) {
   return 1 + (c + 1) * Math.pow(p - 1, 3) + c * Math.pow(p - 1, 2);
 }
 
-export function AnimatedImageCanvas({
+export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(function AnimatedImageCanvas({
   imageDataUrl,
   diagram,
   loop = true,
@@ -51,7 +59,7 @@ export function AnimatedImageCanvas({
   speed: speedProp,
   onSpeedChange,
   scriptTimeline,
-}: Props) {
+}, ref) {
 
   const [imgSize, setImgSize] = useState<{ w: number; h: number } | null>(null);
   const [t, setT] = useState(0);
@@ -76,6 +84,8 @@ export function AnimatedImageCanvas({
   const [arrowWidth, setArrowWidth] = useState(1); // 1 = default
   const [arrowDashed, setArrowDashed] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const svgRef = useRef<SVGSVGElement | null>(null);
+
 
   const rafRef = useRef<number>(0);
   const startRef = useRef<number>(0);
@@ -225,9 +235,21 @@ export function AnimatedImageCanvas({
   }
 
 
+  useImperativeHandle(ref, () => ({
+    getSvg: () => svgRef.current,
+    getDuration: () => timeline.duration,
+    setSeconds: (s: number) => {
+      const target = Math.max(0, Math.min(timeline.duration, s));
+      setT(target / Math.max(timeline.duration, 0.0001));
+    },
+    pause: () => setPlaying(false),
+    play: () => { startRef.current = 0; setPlaying(true); },
+  }), [timeline.duration]);
+
   return (
     <div className={className}>
       <svg
+        ref={svgRef}
         viewBox={`0 0 ${vbW} ${vbH}`}
         className="w-full h-full"
         preserveAspectRatio="xMidYMid meet"
@@ -542,4 +564,5 @@ export function AnimatedImageCanvas({
       )}
     </div>
   );
-}
+});
+
