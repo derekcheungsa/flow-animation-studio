@@ -249,12 +249,6 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
   const arrowId = `arr-${animationKey ?? "x"}`;
   const baseStrokeW = Math.max(2.5, vbH * 0.006) * arrowWidth;
 
-  const activeSegmentIdx = scriptTimeline
-    ? scriptTimeline.segments.findIndex(
-        (s) => seconds * 1000 >= s.startMs && seconds * 1000 < s.endMs
-      )
-    : -1;
-  const activeSegment = activeSegmentIdx >= 0 ? scriptTimeline!.segments[activeSegmentIdx] : null;
 
   function seekToMs(ms: number) {
     if (!timeline.duration) return;
@@ -396,14 +390,6 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
             <path d="M 0 0 L 10 5 L 0 10 z" fill={arrowColor} />
           </marker>
 
-          <filter id={`glow-${animationKey ?? "x"}`} x="-50%" y="-50%" width="200%" height="200%">
-            <feGaussianBlur stdDeviation={Math.max(4, vbH * 0.012)} result="blur" />
-            <feMerge>
-              <feMergeNode in="blur" />
-              <feMergeNode in="blur" />
-              <feMergeNode in="SourceGraphic" />
-            </feMerge>
-          </filter>
         </defs>
 
 
@@ -429,57 +415,6 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
           mask={`url(#${maskId})`}
         />
 
-        {activeSegment && (
-          <g
-            key={`hl-seg-${activeSegmentIdx}`}
-            filter={`url(#glow-${animationKey ?? "x"})`}
-            opacity={Math.min(1, Math.max(0, (seconds - activeSegment.startMs / 1000) / 0.45))}
-            pointerEvents="none"
-          >
-            {activeSegment.reveal.map((r, i) => {
-              const hlColor = "#facc15"; // yellow-400
-              if (r.kind === "node") {
-                const n = diagram.nodes.find((nn) => nn.id === r.id);
-                if (!n) return null;
-                const win = timeline.nodeWindows.get(n.id);
-                if (!win || windowProgress(seconds, win.start, win.end) < 1) return null;
-                const x = n.bbox.x * vbW;
-                const y = n.bbox.y * vbH;
-                const w = n.bbox.w * vbW;
-                const h = n.bbox.h * vbH;
-                const pad = Math.max(4, Math.min(w, h) * 0.06);
-                return (
-                  <rect
-                    key={`hl-${i}`}
-                    x={x - pad}
-                    y={y - pad}
-                    width={w + pad * 2}
-                    height={h + pad * 2}
-                    rx={Math.min(w, h) * 0.12 + pad}
-                    fill="none"
-                    stroke={hlColor}
-                    strokeWidth={baseStrokeW * 1.6}
-                  />
-                );
-              }
-              const e = diagram.edges.find((ee) => ee.id === r.id);
-              if (!e) return null;
-              const win = timeline.edgeWindows.get(e.id);
-              if (!win || windowProgress(seconds, win.start, win.end) < 1) return null;
-              return (
-                <path
-                  key={`hl-${i}`}
-                  d={polylineD(e.points, vbW, vbH)}
-                  fill="none"
-                  stroke={hlColor}
-                  strokeWidth={baseStrokeW * 1.8}
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              );
-            })}
-          </g>
-        )}
 
         {diagram.edges.map((e) => {
           const win = timeline.edgeWindows.get(e.id);

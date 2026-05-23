@@ -1,18 +1,16 @@
-## Problem
-The token-overlap filter I added is too aggressive: it drops valid reveals when the narrator paraphrases (e.g. label is "The Problem" but the opening sentence doesn't include "problem" as a token, or the label words are mostly stopwords). Result: the first node never highlights.
+## Goal
+Make script-aligned playback look like pre-align playback: no yellow outline around the currently-narrated nodes/edges. The mask-reveal animation (grow/fade/sweep/pop on nodes, dash-draw on edges) already conveys "this is what's being talked about right now" because each script segment reveals its own items at that moment.
 
-## Fix
-In `src/lib/flowchart/ai.functions.ts`, change the validation from a **drop-if-no-overlap** filter to a **reassign-if-better-match-exists** pass:
+## Change
+In `src/components/AnimatedImageCanvas.tsx`:
 
-1. Keep the AI's mapping as the default — never drop a reveal just because the assigned sentence lacks token overlap.
-2. For each reveal, compute token overlap between the label and the assigned sentence. If overlap is zero AND some OTHER sentence has clear overlap with that label, move the reveal to that better sentence (earliest such sentence).
-3. If no sentence has overlap, trust the AI's assignment and keep it as-is.
-4. Preserve the "reveal each id only once" and unknown-id filters.
+1. Remove the `<g key="hl-seg-...">` block (lines ~432–482) that draws the yellow (`#facc15`) outline rectangles/paths around `activeSegment.reveal` items.
+2. Remove the now-unused `activeSegmentIdx` / `activeSegment` computations (lines ~252–257).
 
-This way:
-- Pro's intended mapping wins when it's plausible.
-- Obvious wrong-sentence assignments (label discussed at sentence 14, AI put it at sentence 2 but sentence 14 has the matching word) get corrected.
-- Paraphrased intros where no sentence contains the label tokens still highlight, on the AI's chosen sentence.
+No other behavior changes:
+- Mask reveal logic stays the same in both pre-align and script-aligned modes.
+- Audio sync, timeline computation, export (flushSync), and controls are untouched.
+- Yellow color and glow filter become unused; the glow filter `<defs>` entry can stay (harmless) or be removed — I'll remove it for cleanliness since nothing else references it.
 
 ## Files
-- `src/lib/flowchart/ai.functions.ts` — replace the overlap-drop logic with the reassign pass (lines ~603-670 area).
+- `src/components/AnimatedImageCanvas.tsx` — delete the highlight overlay group, the active-segment lookup, and the now-unused `glow-*` filter def.
