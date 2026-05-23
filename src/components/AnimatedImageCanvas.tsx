@@ -531,43 +531,19 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
               const win = timeline.nodeWindows.get(n.id);
               if (!win) return null;
               const p = windowProgress(seconds, win.start, win.end);
-              if (p <= 0) return null;
-              const cx = (n.bbox.x + n.bbox.w / 2) * vbW;
-              const cy = (n.bbox.y + n.bbox.h / 2) * vbH;
-              const fullW = n.bbox.w * vbW;
-              const fullH = n.bbox.h * vbH;
-              const x0 = n.bbox.x * vbW;
-              const y0 = n.bbox.y * vbH;
-
-              let rx = 0, ry = 0, rw = fullW, rh = fullH, rr = Math.min(fullW, fullH) * 0.08;
-              let holeAlpha = 1;
-              if (revealStyle === "fade") {
-                rx = x0; ry = y0;
-                holeAlpha = p;
-              } else if (revealStyle === "sweep") {
-                rx = x0; ry = y0; rw = fullW * p;
-              } else if (revealStyle === "pop") {
-                const s = Math.max(0, easeOutBack(p));
-                rw = fullW * s; rh = fullH * s;
-                rx = cx - rw / 2; ry = cy - rh / 2;
-                rr = Math.min(Math.abs(rw), Math.abs(rh)) * 0.08;
-                holeAlpha = Math.min(1, p * 2);
-              } else {
-                rw = fullW * p; rh = fullH * p;
-                rx = cx - rw / 2; ry = cy - rh / 2;
-                rr = Math.min(rw, rh) * 0.08;
-              }
+              const revealRect = getRevealRect(n.bbox, p, revealStyle, vbW, vbH);
+              if (!revealRect) return null;
               return (
                 <rect
                   key={`hole-${n.id}`}
-                  x={rx}
-                  y={ry}
-                  width={Math.max(0, rw)}
-                  height={Math.max(0, rh)}
-                  rx={rr}
-                  ry={rr}
+                  x={revealRect.x}
+                  y={revealRect.y}
+                  width={revealRect.width}
+                  height={revealRect.height}
+                  rx={revealRect.radius}
+                  ry={revealRect.radius}
                   fill="black"
-                  fillOpacity={holeAlpha}
+                  fillOpacity={revealRect.alpha}
                 />
               );
             })}
@@ -610,6 +586,31 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
             mask={`url(#${clipPrefix}-dim-mask)`}
           />
         )}
+
+        {diagram.nodes.map((n) => {
+          const win = timeline.nodeWindows.get(n.id);
+          if (!win) return null;
+          const p = windowProgress(seconds, win.start, win.end);
+          const revealRect = getRevealRect(n.bbox, p, revealStyle, vbW, vbH);
+          if (!revealRect) return null;
+
+          const pad = Math.max(8, Math.min(revealRect.width, revealRect.height) * 0.08);
+          return (
+            <rect
+              key={`halo-${n.id}`}
+              x={revealRect.x - pad}
+              y={revealRect.y - pad}
+              width={revealRect.width + pad * 2}
+              height={revealRect.height + pad * 2}
+              rx={revealRect.radius + pad}
+              ry={revealRect.radius + pad}
+              fill="none"
+              stroke="white"
+              strokeWidth={Math.max(4, vbH * 0.006)}
+              opacity={0.2 + revealRect.alpha * 0.65}
+            />
+          );
+        })}
 
 
         {diagram.edges.map((e) => {
