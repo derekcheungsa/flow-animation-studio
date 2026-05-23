@@ -15,6 +15,15 @@ export interface AnimatedImageCanvasHandle {
 type RevealStyle = "grow" | "fade" | "sweep" | "pop";
 type RevealOrder = "sequential" | "all" | "top-down" | "random";
 
+interface RevealRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  radius: number;
+  alpha: number;
+}
+
 interface Props {
   imageDataUrl: string;
   diagram: ImageDiagram;
@@ -50,6 +59,63 @@ function polylineD(pts: { x: number; y: number }[], w: number, h: number) {
 function easeOutBack(p: number) {
   const c = 1.70158;
   return 1 + (c + 1) * Math.pow(p - 1, 3) + c * Math.pow(p - 1, 2);
+}
+
+function getRevealRect(
+  bbox: { x: number; y: number; w: number; h: number },
+  progress: number,
+  revealStyle: RevealStyle,
+  width: number,
+  height: number,
+): RevealRect | null {
+  if (progress <= 0) return null;
+
+  const cx = (bbox.x + bbox.w / 2) * width;
+  const cy = (bbox.y + bbox.h / 2) * height;
+  const fullW = bbox.w * width;
+  const fullH = bbox.h * height;
+  const x0 = bbox.x * width;
+  const y0 = bbox.y * height;
+
+  let x = 0;
+  let y = 0;
+  let w = fullW;
+  let h = fullH;
+  let radius = Math.min(fullW, fullH) * 0.08;
+  let alpha = 1;
+
+  if (revealStyle === "fade") {
+    x = x0;
+    y = y0;
+    alpha = progress;
+  } else if (revealStyle === "sweep") {
+    x = x0;
+    y = y0;
+    w = fullW * progress;
+  } else if (revealStyle === "pop") {
+    const scale = Math.max(0, easeOutBack(progress));
+    w = fullW * scale;
+    h = fullH * scale;
+    x = cx - w / 2;
+    y = cy - h / 2;
+    radius = Math.min(Math.abs(w), Math.abs(h)) * 0.08;
+    alpha = Math.min(1, progress * 2);
+  } else {
+    w = fullW * progress;
+    h = fullH * progress;
+    x = cx - w / 2;
+    y = cy - h / 2;
+    radius = Math.min(w, h) * 0.08;
+  }
+
+  return {
+    x,
+    y,
+    width: Math.max(0, w),
+    height: Math.max(0, h),
+    radius: Math.max(0, radius),
+    alpha,
+  };
 }
 
 function roundedRectPath(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
@@ -122,7 +188,7 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
   const [imgSize, setImgSize] = useState<{ w: number; h: number } | null>(null);
   const [t, setT] = useState(0);
   const [playing, setPlaying] = useState(true);
-  const [bgOpacity, setBgOpacity] = useState(0.55);
+  const [bgOpacity, setBgOpacity] = useState(0.18);
   const [speedInternal, setSpeedInternal] = useState(1);
   const speed = speedProp ?? speedInternal;
   const setSpeed = (s: number) => {
@@ -368,42 +434,43 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
           const win = timeline.nodeWindows.get(n.id);
           if (!win) continue;
           const p = windowProgress(renderSeconds, win.start, win.end);
-          if (p <= 0) continue;
+          const revealRect = getRevealRect(n.bbox, p, revealStyle, vbW, vbH);
+          if (!revealRect) continue;
 
-          const cx = (n.bbox.x + n.bbox.w / 2) * vbW;
-          const cy = (n.bbox.y + n.bbox.h / 2) * vbH;
-          const fullW = n.bbox.w * vbW;
-          const fullH = n.bbox.h * vbH;
-          const x0 = n.bbox.x * vbW;
-          const y0 = n.bbox.y * vbH;
-
-          let rx = 0, ry = 0, rw = fullW, rh = fullH, rr = Math.min(fullW, fullH) * 0.08;
-          let holeAlpha = 1;
-          if (revealStyle === "fade") {
-            rx = x0; ry = y0;
-            holeAlpha = p;
-          } else if (revealStyle === "sweep") {
-            rx = x0; ry = y0; rw = fullW * p;
-          } else if (revealStyle === "pop") {
-            const s = Math.max(0, easeOutBack(p));
-            rw = fullW * s; rh = fullH * s;
-            rx = cx - rw / 2; ry = cy - rh / 2;
-            rr = Math.min(Math.abs(rw), Math.abs(rh)) * 0.08;
-            holeAlpha = Math.min(1, p * 2);
-          } else {
-            rw = fullW * p; rh = fullH * p;
-            rx = cx - rw / 2; ry = cy - rh / 2;
-            rr = Math.min(rw, rh) * 0.08;
-          }
-
-          octx.globalAlpha = holeAlpha;
-          roundedRectPath(octx, rx, ry, Math.max(0, rw), Math.max(0, rh), rr);
+          octx.globalAlpha = revealRect.alpha;
+          roundedRectPath(octx, revealRect.x, revealRect.y, revealRect.width, revealRect.height, revealRect.radius);
           octx.fill();
         }
 
         ctx.drawImage(off, 0, 0, vbW, vbH);
       }
     }
+
+    ctx.save();
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    for (const n of diagram.nodes) {
+      const win = timeline.nodeWindows.get(n.id);
+      if (!win) continue;
+      const p = windowProgress(renderSeconds, win.start, win.end);
+      const revealRect = getRevealRect(n.bbox, p, revealStyle, vbW, vbH);
+      if (!revealRect) continue;
+
+      const pad = Math.max(8, Math.min(revealRect.width, revealRect.height) * 0.08);
+      ctx.globalAlpha = 0.2 + revealRect.alpha * 0.65;
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = Math.max(4, vbH * 0.006);
+      roundedRectPath(
+        ctx,
+        revealRect.x - pad,
+        revealRect.y - pad,
+        revealRect.width + pad * 2,
+        revealRect.height + pad * 2,
+        revealRect.radius + pad,
+      );
+      ctx.stroke();
+    }
+    ctx.restore();
 
     ctx.save();
     ctx.lineCap = "round";
@@ -464,43 +531,19 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
               const win = timeline.nodeWindows.get(n.id);
               if (!win) return null;
               const p = windowProgress(seconds, win.start, win.end);
-              if (p <= 0) return null;
-              const cx = (n.bbox.x + n.bbox.w / 2) * vbW;
-              const cy = (n.bbox.y + n.bbox.h / 2) * vbH;
-              const fullW = n.bbox.w * vbW;
-              const fullH = n.bbox.h * vbH;
-              const x0 = n.bbox.x * vbW;
-              const y0 = n.bbox.y * vbH;
-
-              let rx = 0, ry = 0, rw = fullW, rh = fullH, rr = Math.min(fullW, fullH) * 0.08;
-              let holeAlpha = 1;
-              if (revealStyle === "fade") {
-                rx = x0; ry = y0;
-                holeAlpha = p;
-              } else if (revealStyle === "sweep") {
-                rx = x0; ry = y0; rw = fullW * p;
-              } else if (revealStyle === "pop") {
-                const s = Math.max(0, easeOutBack(p));
-                rw = fullW * s; rh = fullH * s;
-                rx = cx - rw / 2; ry = cy - rh / 2;
-                rr = Math.min(Math.abs(rw), Math.abs(rh)) * 0.08;
-                holeAlpha = Math.min(1, p * 2);
-              } else {
-                rw = fullW * p; rh = fullH * p;
-                rx = cx - rw / 2; ry = cy - rh / 2;
-                rr = Math.min(rw, rh) * 0.08;
-              }
+              const revealRect = getRevealRect(n.bbox, p, revealStyle, vbW, vbH);
+              if (!revealRect) return null;
               return (
                 <rect
                   key={`hole-${n.id}`}
-                  x={rx}
-                  y={ry}
-                  width={Math.max(0, rw)}
-                  height={Math.max(0, rh)}
-                  rx={rr}
-                  ry={rr}
+                  x={revealRect.x}
+                  y={revealRect.y}
+                  width={revealRect.width}
+                  height={revealRect.height}
+                  rx={revealRect.radius}
+                  ry={revealRect.radius}
                   fill="black"
-                  fillOpacity={holeAlpha}
+                  fillOpacity={revealRect.alpha}
                 />
               );
             })}
@@ -543,6 +586,31 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
             mask={`url(#${clipPrefix}-dim-mask)`}
           />
         )}
+
+        {diagram.nodes.map((n) => {
+          const win = timeline.nodeWindows.get(n.id);
+          if (!win) return null;
+          const p = windowProgress(seconds, win.start, win.end);
+          const revealRect = getRevealRect(n.bbox, p, revealStyle, vbW, vbH);
+          if (!revealRect) return null;
+
+          const pad = Math.max(8, Math.min(revealRect.width, revealRect.height) * 0.08);
+          return (
+            <rect
+              key={`halo-${n.id}`}
+              x={revealRect.x - pad}
+              y={revealRect.y - pad}
+              width={revealRect.width + pad * 2}
+              height={revealRect.height + pad * 2}
+              rx={revealRect.radius + pad}
+              ry={revealRect.radius + pad}
+              fill="none"
+              stroke="white"
+              strokeWidth={Math.max(4, vbH * 0.006)}
+              opacity={0.2 + revealRect.alpha * 0.65}
+            />
+          );
+        })}
 
 
         {diagram.edges.map((e) => {
