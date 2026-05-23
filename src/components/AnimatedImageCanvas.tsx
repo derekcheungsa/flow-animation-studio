@@ -438,8 +438,14 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
         />
 
         {activeSegment && (
-          <g filter={`url(#glow-${animationKey ?? "x"})`} className={`kc-highlight-${animationKey ?? "x"}`} pointerEvents="none">
+          <g
+            key={`hl-seg-${activeSegmentIdx}`}
+            filter={`url(#glow-${animationKey ?? "x"})`}
+            className={`kc-highlight-${animationKey ?? "x"}`}
+            pointerEvents="none"
+          >
             {activeSegment.reveal.map((r, i) => {
+              const hlColor = "#facc15"; // yellow-400
               if (r.kind === "node") {
                 const n = diagram.nodes.find((nn) => nn.id === r.id);
                 if (!n) return null;
@@ -459,7 +465,7 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
                     height={h + pad * 2}
                     rx={Math.min(w, h) * 0.12 + pad}
                     fill="none"
-                    stroke={arrowColor}
+                    stroke={hlColor}
                     strokeWidth={baseStrokeW * 1.6}
                   />
                 );
@@ -473,7 +479,7 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
                   key={`hl-${i}`}
                   d={polylineD(e.points, vbW, vbH)}
                   fill="none"
-                  stroke={arrowColor}
+                  stroke={hlColor}
                   strokeWidth={baseStrokeW * 1.8}
                   strokeLinecap="round"
                   strokeLinejoin="round"
