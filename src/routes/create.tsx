@@ -228,6 +228,10 @@ function CreatePage() {
               setName(r.diagram.title ?? "Imported diagram");
               setScriptTimeline(null);
               setAlignedScript("");
+              if (audioUrl) URL.revokeObjectURL(audioUrl);
+              setAudioUrl(null);
+              setAudioBlob(null);
+              setAudioDuration(null);
             }}
           />
           <ScriptPanel
@@ -239,22 +243,78 @@ function CreatePage() {
             hasTimeline={!!scriptTimeline}
             stale={!!scriptTimeline && script !== alignedScript}
             disabled={!imageResult}
-            onClear={() => { setScriptTimeline(null); setAlignedScript(""); setAnimKey((k) => k + 1); }}
+            onClear={() => {
+              setScriptTimeline(null);
+              setAlignedScript("");
+              setAnimKey((k) => k + 1);
+              if (audioUrl) URL.revokeObjectURL(audioUrl);
+              setAudioUrl(null);
+              setAudioBlob(null);
+              setAudioDuration(null);
+            }}
             onAlign={async () => {
               if (!imageResult || !script.trim()) return;
               setAligning(true);
               try {
                 const res = await alignScript({ data: { script, diagram: imageResult.diagram, wpm } });
                 if (!res.ok) { toast.error(res.error); return; }
-                setScriptTimeline(res.timeline);
+
+                // Generate narration audio
+                let nextTimeline = res.timeline;
+                let nextBlob: Blob | null = null;
+                let nextDuration: number | null = null;
+                let nextUrl: string | null = null;
+
+                const tts = await synthesize({
+                  data: {
+                    text: script,
+                    voiceId: voice.voiceId,
+                    modelId: voice.modelId,
+                    stability: voice.stability,
+                    similarityBoost: voice.similarityBoost,
+                    style: voice.style,
+                  },
+                });
+                if (tts.ok) {
+                  const bin = Uint8Array.from(atob(tts.audioBase64), (c) => c.charCodeAt(0));
+                  nextBlob = new Blob([bin], { type: tts.mimeType });
+                  nextUrl = URL.createObjectURL(nextBlob);
+                  // Read real duration
+                  nextDuration = await new Promise<number>((resolve) => {
+                    const a = new Audio(nextUrl!);
+                    a.addEventListener("loadedmetadata", () => resolve(a.duration || 0), { once: true });
+                    a.addEventListener("error", () => resolve(0), { once: true });
+                  });
+                  if (nextDuration && nextDuration > 0.5 && res.timeline.totalMs > 0) {
+                    const scale = (nextDuration * 1000) / res.timeline.totalMs;
+                    nextTimeline = {
+                      ...res.timeline,
+                      totalMs: nextDuration * 1000,
+                      segments: res.timeline.segments.map((s) => ({
+                        ...s,
+                        startMs: s.startMs * scale,
+                        endMs: s.endMs * scale,
+                      })),
+                    };
+                  }
+                } else {
+                  toast.message(`Narration audio failed: ${tts.error}`);
+                }
+
+                if (audioUrl) URL.revokeObjectURL(audioUrl);
+                setAudioBlob(nextBlob);
+                setAudioUrl(nextUrl);
+                setAudioDuration(nextDuration);
+                setScriptTimeline(nextTimeline);
                 setAlignedScript(script);
                 setAnimKey((k) => k + 1);
-                toast.success(`Aligned ${res.timeline.segments.length} segments`);
+                toast.success(`Aligned ${nextTimeline.segments.length} segments${nextBlob ? " · audio ready" : ""}`);
               } finally {
                 setAligning(false);
               }
             }}
           />
+          <VoiceSettingsPanel settings={voice} onChange={setVoice} disabled={aligning} />
           <FlowchartChat
             onSubmit={runGenerate}
             loading={loading}
