@@ -1,6 +1,8 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import type { Flowchart } from "./types";
+import type { ImageDiagram, ScriptTimeline } from "./image-diagram";
+
 
 const NodeSchema = z.object({
   id: z.string(),
