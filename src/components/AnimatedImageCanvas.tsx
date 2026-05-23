@@ -39,6 +39,7 @@ export function AnimatedImageCanvas({
   const [imgSize, setImgSize] = useState<{ w: number; h: number } | null>(null);
   const [t, setT] = useState(0);
   const [playing, setPlaying] = useState(true);
+  const [bgOpacity, setBgOpacity] = useState(0.6);
   const rafRef = useRef<number>(0);
   const startRef = useRef<number>(0);
 
@@ -195,7 +196,7 @@ export function AnimatedImageCanvas({
           width={vbW}
           height={vbH}
           preserveAspectRatio="xMidYMid slice"
-          opacity={Math.min(1, t * 6) * 0.35}
+          opacity={Math.min(1, t * 6) * bgOpacity}
         />
 
         {/* Original image, revealed at full opacity by the mask */}
@@ -237,26 +238,44 @@ export function AnimatedImageCanvas({
       </svg>
 
       {showControls && (
-        <div className="flex items-center gap-2 mt-3 text-xs text-muted-foreground">
-          <button
-            onClick={() => {
-              startRef.current = 0;
-              setT(0);
-              setPlaying(true);
-            }}
-            className="px-2 py-1 rounded border border-border hover:bg-accent"
-          >
-            Restart
-          </button>
-          <button
-            onClick={() => setPlaying((p) => !p)}
-            className="px-2 py-1 rounded border border-border hover:bg-accent"
-          >
-            {playing ? "Pause" : "Play"}
-          </button>
-          <span className="ml-auto">
-            {seconds.toFixed(1)}s / {timeline.duration.toFixed(1)}s
-          </span>
+        <div className="flex flex-col gap-2 mt-3 text-xs text-muted-foreground">
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => {
+                startRef.current = 0;
+                setT(0);
+                setPlaying(true);
+              }}
+              className="px-2 py-1 rounded border border-border hover:bg-accent"
+            >
+              Restart
+            </button>
+            <button
+              onClick={() => setPlaying((p) => !p)}
+              className="px-2 py-1 rounded border border-border hover:bg-accent"
+            >
+              {playing ? "Pause" : "Play"}
+            </button>
+            <span className="ml-auto">
+              {seconds.toFixed(1)}s / {timeline.duration.toFixed(1)}s
+            </span>
+          </div>
+          <div className="flex items-center gap-3">
+            <label htmlFor="bg-opacity" className="whitespace-nowrap">
+              Background opacity
+            </label>
+            <input
+              id="bg-opacity"
+              type="range"
+              min={0}
+              max={1}
+              step={0.05}
+              value={bgOpacity}
+              onChange={(e) => setBgOpacity(parseFloat(e.target.value))}
+              className="flex-1 accent-primary h-1.5"
+            />
+            <span className="w-8 text-right">{(bgOpacity * 100).toFixed(0)}%</span>
+          </div>
         </div>
       )}
     </div>
