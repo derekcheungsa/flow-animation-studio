@@ -292,6 +292,18 @@ export function ImageDiagramExport({ canvasRef, fileName, disabled, audioBlob, a
     }
   }
 
+  function exportAudio() {
+    if (!audioBlob) { toast.error("No narration audio yet — run Align first"); return; }
+    const url = URL.createObjectURL(audioBlob);
+    const a = document.createElement("a");
+    const ext = (audioBlob.type.includes("wav") ? "wav" : "mp3");
+    a.href = url;
+    a.download = `${fileName.replace(/[^a-z0-9-_]+/gi, "-")}.${ext}`;
+    a.click();
+    URL.revokeObjectURL(url);
+    toast.success(`Exported audio as ${ext.toUpperCase()}`);
+  }
+
   return (
     <div className="flex items-center gap-1">
       <select
@@ -310,6 +322,14 @@ export function ImageDiagramExport({ canvasRef, fileName, disabled, audioBlob, a
         className="bg-primary text-primary-foreground text-sm px-3 py-1.5 rounded-md disabled:opacity-50"
       >
         {exporting ? `Exporting${progress !== null ? ` ${Math.round(progress * 100)}%` : "…"}` : "Export video"}
+      </button>
+      <button
+        onClick={exportAudio}
+        disabled={disabled || exporting || !audioBlob}
+        className="bg-secondary text-secondary-foreground text-sm px-3 py-1.5 rounded-md disabled:opacity-50"
+        title={audioBlob ? "Download narration audio" : "Run Align to generate audio first"}
+      >
+        Export audio
       </button>
     </div>
   );
