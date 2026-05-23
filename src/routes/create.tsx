@@ -85,9 +85,16 @@ function CreatePage() {
     if (!prompt.trim()) return;
     setLoading(true);
     try {
+      // If an imported image is active, edit its diagram in-place (preserves bboxes/background).
+      if (imageResult) {
+        const res = await editImage({ data: { prompt, current: imageResult.diagram } });
+        if (!res.ok) { toast.error(res.error); return; }
+        setImageResult({ imageDataUrl: imageResult.imageDataUrl, diagram: res.diagram });
+        setAnimKey((k) => k + 1);
+        return;
+      }
       const res = await generate({ data: { prompt, currentChart: chart } });
       if (!res.ok) { toast.error(res.error); return; }
-      setImageResult(null);
       setChart(res.chart);
       setAnimKey((k) => k + 1);
       if (!chart && res.chart.title) setName(res.chart.title);
