@@ -35,6 +35,7 @@ function CreatePage() {
   const navigate = useNavigate();
   const generate = useServerFn(generateFlowchart);
   const editImage = useServerFn(editImageDiagram);
+  const alignScript = useServerFn(alignScriptToDiagram);
   const save = useServerFn(saveProject);
 
   const [chart, setChart] = useState<Flowchart | null>(null);
@@ -45,6 +46,12 @@ function CreatePage() {
   const [name, setName] = useState("Untitled flowchart");
   const [projectId, setProjectId] = useState<string | undefined>(search.id);
   const [authed, setAuthed] = useState(false);
+  const [script, setScript] = useState("");
+  const [wpm, setWpm] = useState(160);
+  const [scriptTimeline, setScriptTimeline] = useState<ScriptTimeline | null>(null);
+  const [alignedScript, setAlignedScript] = useState<string>("");
+  const [aligning, setAligning] = useState(false);
+
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => setAuthed(!!data.session));
