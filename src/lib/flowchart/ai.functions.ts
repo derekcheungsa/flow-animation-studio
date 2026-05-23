@@ -634,35 +634,44 @@ export const alignScriptToDiagram = createServerFn({ method: "POST" })
         return false;
       }
 
-      const seen = new Set<string>();
+      function labelsFor(r: { kind: "node" | "edge"; id: string }): (string | undefined)[] {
+        if (r.kind === "node") return [nodeById.get(r.id)?.label];
+        const e = edgeById.get(r.id);
+        if (!e) return [];
+        return [nodeById.get(e.from)?.label, nodeById.get(e.to)?.label];
+      }
+
+      // Reassignment pass: if the AI assigned a reveal to a sentence with no
+      // token overlap, but another sentence DOES contain the label, move it
+      // to the earliest such sentence. Otherwise keep the AI's assignment.
+      const reassigned = new Map<number, { kind: "node" | "edge"; id: string }[]>();
+      const placedIds = new Set<string>();
+      // Process in original sentence order so "first occurrence" wins.
+      for (let i = 0; i < sentences.length; i++) {
+        const raw = byIndex.get(i) ?? [];
+        for (const r of raw) {
+          const key = `${r.kind}:${r.id}`;
+          if (placedIds.has(key)) continue;
+          if (r.kind === "node" && !nodeIds.has(r.id)) continue;
+          if (r.kind === "edge" && !edgeIds.has(r.id)) continue;
+          const labels = labelsFor(r);
+          let targetIdx = i;
+          if (!sentenceHasOverlap(sentences[i], labels)) {
+            const better = sentences.findIndex((s) => sentenceHasOverlap(s, labels));
+            if (better >= 0) targetIdx = better;
+          }
+          const arr = reassigned.get(targetIdx) ?? [];
+          arr.push(r);
+          reassigned.set(targetIdx, arr);
+          placedIds.add(key);
+        }
+      }
+
       const msPerWord = 60_000 / wpm;
       let cursor = 0;
       const segments = sentences.map((text, i) => {
         const dur = Math.max(600, countWords(text) * msPerWord);
-        const raw = byIndex.get(i) ?? [];
-        const reveal = raw.filter((r) => {
-          const key = `${r.kind}:${r.id}`;
-          if (seen.has(key)) return false;
-          if (r.kind === "node" && !nodeIds.has(r.id)) return false;
-          if (r.kind === "edge" && !edgeIds.has(r.id)) return false;
-          // Token-overlap sanity check: drop reveals that don't reference
-          // the label in this sentence (prevents wrong-sentence highlights).
-          let labels: (string | undefined)[] = [];
-          if (r.kind === "node") {
-            labels = [nodeById.get(r.id)?.label];
-          } else {
-            const e = edgeById.get(r.id);
-            if (e) {
-              labels = [
-                nodeById.get(e.from)?.label,
-                nodeById.get(e.to)?.label,
-              ];
-            }
-          }
-          if (!sentenceHasOverlap(text, labels)) return false;
-          seen.add(key);
-          return true;
-        });
+        const reveal = reassigned.get(i) ?? [];
         const out = { text, startMs: cursor, endMs: cursor + dur, reveal };
         cursor += dur;
         return out;
