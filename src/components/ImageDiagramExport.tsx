@@ -259,7 +259,6 @@ export function ImageDiagramExport({ canvasRef, fileName, disabled, audioBlob, a
         blob = new Blob([target.buffer], { type: "video/mp4" });
         ext = "mp4";
       } else {
-        if (audioBlob) toast.message("Audio export requires WebCodecs — exporting video only");
         const { default: WebMWriterCtor } = await import("webm-writer");
         const WebMWriter = WebMWriterCtor as unknown as new (options: {
           quality: number;
@@ -275,9 +274,41 @@ export function ImageDiagramExport({ canvasRef, fileName, disabled, audioBlob, a
           writer.addFrame(canvas);
           setProgress((f + 1) / totalFrames);
         }
-        blob = await writer.complete();
-        ext = "webm";
+        const webmBlob = await writer.complete();
+
+        if (audioBlob) {
+          try {
+            toast.message("Adding audio…");
+            const { FFmpeg } = await import("@ffmpeg/ffmpeg");
+            const { fetchFile } = await import("@ffmpeg/util");
+            const ffmpeg = new FFmpeg();
+            await ffmpeg.load();
+            await ffmpeg.writeFile("in.webm", await fetchFile(webmBlob));
+            await ffmpeg.writeFile("in.mp3", await fetchFile(audioBlob));
+            await ffmpeg.exec([
+              "-i", "in.webm",
+              "-i", "in.mp3",
+              "-c:v", "copy",
+              "-c:a", "aac",
+              "-b:a", "128k",
+              "-shortest",
+              "out.mp4",
+            ]);
+            const data = await ffmpeg.readFile("out.mp4");
+            blob = new Blob([data as Uint8Array], { type: "video/mp4" });
+            ext = "mp4";
+          } catch (e) {
+            console.error("ffmpeg mux failed:", e);
+            toast.message("Audio mux failed — exporting video only");
+            blob = webmBlob;
+            ext = "webm";
+          }
+        } else {
+          blob = webmBlob;
+          ext = "webm";
+        }
       }
+
 
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
