@@ -103,7 +103,7 @@ export function AnimatedImageCanvas({
     function frame(now: number) {
       if (cancelled) return;
       if (!startRef.current) startRef.current = now;
-      const elapsed = (now - startRef.current) / 1000;
+      const elapsed = ((now - startRef.current) / 1000) * speed;
       const cycle = timeline.duration + 1.5;
       const cycleT = loop ? elapsed % cycle : Math.min(elapsed, timeline.duration);
       setT(Math.min(1, cycleT / timeline.duration));
