@@ -577,7 +577,7 @@ export const alignScriptToDiagram = createServerFn({ method: "POST" })
         method: "POST",
         headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
         body: JSON.stringify({
-          model: "google/gemini-3-flash-preview",
+          model: "google/gemini-3.1-pro-preview",
           messages: [
             { role: "system", content: ALIGN_SYSTEM },
             { role: "user", content: userMsg },
