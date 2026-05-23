@@ -86,12 +86,13 @@ export function ImageDiagramExport({ canvasRef, fileName, disabled, audioBlob, a
       const fps = 24;
       const visualDuration = handle.getDuration();
       const holdMs = audioBlob ? 0 : 1200;
-      // If we have narration audio, prefer its real duration so video ends with audio.
-      const totalSeconds = audioBlob && audioDuration ? audioDuration : visualDuration + holdMs / 1000;
+      const visualSecondsWithHold = visualDuration + holdMs / 1000;
+      // Never let narration shorten the visual export, or later reveal segments get cut off.
+      const totalSeconds = Math.max(visualSecondsWithHold, audioBlob && audioDuration ? audioDuration : 0);
       const totalFrames = Math.max(1, Math.ceil(totalSeconds * fps));
 
       const useWebCodecs = await canWebCodecsH264(outW, outH, fps);
-      console.log("[export] path:", useWebCodecs ? "WebCodecs MP4" : "WebM fallback", "audioBlob:", !!audioBlob, "audioDuration:", audioDuration);
+      console.log("[export] path:", useWebCodecs ? "WebCodecs MP4" : "WebM fallback", "audioBlob:", !!audioBlob, "audioDuration:", audioDuration, "visualDuration:", visualDuration, "totalSeconds:", totalSeconds);
       toast.message(`Exporting via ${useWebCodecs ? "MP4 (WebCodecs)" : "WebM fallback"}${audioBlob ? " + audio" : ""}`);
 
 
