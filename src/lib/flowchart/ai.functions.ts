@@ -460,31 +460,35 @@ export const editImageDiagram = createServerFn({ method: "POST" })
     }
   });
 
-const ALIGN_SYSTEM = `You align a narrator's spoken script to a diagram's nodes and arrows.
+const ALIGN_SYSTEM = `You map a narrator's spoken script onto a diagram's nodes and edges.
 
 You receive:
 - A list of NODES (id + label) and EDGES (id, from, to).
-- The full SCRIPT.
+- The SCRIPT, pre-split into numbered SENTENCES (do not re-split or rewrite).
 
-Split the script into ordered SEGMENTS — one per sentence or short phrase. For each segment decide which nodes/edges the narrator is talking about and should be revealed during that segment. A segment can reveal zero, one, or multiple items. Don't repeat reveals — each node/edge id should appear in at most one segment (the first time it is mentioned). Cover every node and as many edges as the script implies. Order matters: emit segments in script order.
+For EACH sentence index, decide which node/edge ids the narrator is talking about in THAT sentence and that should be highlighted while it is being read. Rules:
+- Reveal an id only in the FIRST sentence that actually discusses it. Do not re-reveal in later sentences.
+- A sentence may map to zero, one, or several ids. Leave it empty if no specific shape/arrow is mentioned (e.g. intros like "what we are covering today").
+- Use ONLY the provided ids. Do not invent.
+- Pay close attention to sentence order: an id mentioned at the end of the script must be revealed in a LATE sentence, not an early one.
 
-Output ONLY by calling emit_alignment.`;
+Output ONLY by calling emit_alignment with an entry per sentence index.`;
 
 const ALIGN_TOOLS = [
   {
     type: "function",
     function: {
       name: "emit_alignment",
-      description: "Emit ordered narration segments with their reveal targets.",
+      description: "For each sentence index, the node/edge ids it reveals.",
       parameters: {
         type: "object",
         properties: {
-          segments: {
+          mappings: {
             type: "array",
             items: {
               type: "object",
               properties: {
-                text: { type: "string", description: "The verbatim sentence/phrase from the script." },
+                index: { type: "number", description: "0-based sentence index from the input." },
                 reveal: {
                   type: "array",
                   items: {
@@ -498,12 +502,12 @@ const ALIGN_TOOLS = [
                   },
                 },
               },
-              required: ["text", "reveal"],
+              required: ["index", "reveal"],
               additionalProperties: false,
             },
           },
         },
-        required: ["segments"],
+        required: ["mappings"],
         additionalProperties: false,
       },
     },
@@ -511,19 +515,30 @@ const ALIGN_TOOLS = [
 ];
 
 const AlignSchema = z.object({
-  segments: z
+  mappings: z
     .array(
       z.object({
-        text: z.string().min(1),
+        index: z.number().int().min(0),
         reveal: z.array(z.object({ kind: z.enum(["node", "edge"]), id: z.string() })),
       })
     )
     .min(1)
-    .max(200),
+    .max(500),
 });
 
 function countWords(s: string) {
   return s.trim().split(/\s+/).filter(Boolean).length;
+}
+
+// Split script into sentences, preserving order. Handles ., !, ?, newlines.
+function splitSentences(script: string): string[] {
+  const normalized = script.replace(/\s+/g, " ").trim();
+  if (!normalized) return [];
+  const parts = normalized
+    .split(/(?<=[.!?])\s+(?=["'(\[]?[A-Z0-9])/g)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return parts.length ? parts : [normalized];
 }
 
 export const alignScriptToDiagram = createServerFn({ method: "POST" })
@@ -538,6 +553,9 @@ export const alignScriptToDiagram = createServerFn({ method: "POST" })
     if (!apiKey) return { ok: false as const, error: "AI is not configured." };
 
     const wpm = Math.max(60, Math.min(300, data.wpm ?? 160));
+    const sentences = splitSentences(data.script);
+    if (!sentences.length) return { ok: false as const, error: "Script has no sentences." };
+
     const nodesSummary = data.diagram.nodes
       .map((n) => `- ${n.id}: ${n.label ?? "(no label)"}`)
       .join("\n");
@@ -549,7 +567,8 @@ export const alignScriptToDiagram = createServerFn({ method: "POST" })
       })
       .join("\n");
 
-    const userMsg = `NODES:\n${nodesSummary}\n\nEDGES:\n${edgesSummary}\n\nSCRIPT:\n${data.script}`;
+    const numberedSentences = sentences.map((s, i) => `[${i}] ${s}`).join("\n");
+    const userMsg = `NODES:\n${nodesSummary}\n\nEDGES:\n${edgesSummary}\n\nSENTENCES (in order):\n${numberedSentences}`;
 
     try {
       const res = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
@@ -581,15 +600,18 @@ export const alignScriptToDiagram = createServerFn({ method: "POST" })
         return { ok: false as const, error: "AI output was invalid." };
       }
 
-      // Filter reveals to ids that actually exist; dedupe across segments.
       const nodeIds = new Set(data.diagram.nodes.map((n) => n.id));
       const edgeIds = new Set(data.diagram.edges.map((e) => e.id));
+      const byIndex = new Map<number, { kind: "node" | "edge"; id: string }[]>();
+      for (const m of parsed.data.mappings) byIndex.set(m.index, m.reveal);
+
       const seen = new Set<string>();
       const msPerWord = 60_000 / wpm;
       let cursor = 0;
-      const segments = parsed.data.segments.map((s) => {
-        const dur = Math.max(600, countWords(s.text) * msPerWord);
-        const reveal = s.reveal.filter((r) => {
+      const segments = sentences.map((text, i) => {
+        const dur = Math.max(600, countWords(text) * msPerWord);
+        const raw = byIndex.get(i) ?? [];
+        const reveal = raw.filter((r) => {
           const key = `${r.kind}:${r.id}`;
           if (seen.has(key)) return false;
           if (r.kind === "node" && !nodeIds.has(r.id)) return false;
@@ -597,7 +619,7 @@ export const alignScriptToDiagram = createServerFn({ method: "POST" })
           seen.add(key);
           return true;
         });
-        const out = { text: s.text, startMs: cursor, endMs: cursor + dur, reveal };
+        const out = { text, startMs: cursor, endMs: cursor + dur, reveal };
         cursor += dur;
         return out;
       });
