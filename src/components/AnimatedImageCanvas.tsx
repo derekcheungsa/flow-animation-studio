@@ -15,6 +15,15 @@ export interface AnimatedImageCanvasHandle {
 type RevealStyle = "grow" | "fade" | "sweep" | "pop";
 type RevealOrder = "sequential" | "all" | "top-down" | "random";
 
+interface RevealRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  radius: number;
+  alpha: number;
+}
+
 interface Props {
   imageDataUrl: string;
   diagram: ImageDiagram;
@@ -50,6 +59,63 @@ function polylineD(pts: { x: number; y: number }[], w: number, h: number) {
 function easeOutBack(p: number) {
   const c = 1.70158;
   return 1 + (c + 1) * Math.pow(p - 1, 3) + c * Math.pow(p - 1, 2);
+}
+
+function getRevealRect(
+  bbox: { x: number; y: number; w: number; h: number },
+  progress: number,
+  revealStyle: RevealStyle,
+  width: number,
+  height: number,
+): RevealRect | null {
+  if (progress <= 0) return null;
+
+  const cx = (bbox.x + bbox.w / 2) * width;
+  const cy = (bbox.y + bbox.h / 2) * height;
+  const fullW = bbox.w * width;
+  const fullH = bbox.h * height;
+  const x0 = bbox.x * width;
+  const y0 = bbox.y * height;
+
+  let x = 0;
+  let y = 0;
+  let w = fullW;
+  let h = fullH;
+  let radius = Math.min(fullW, fullH) * 0.08;
+  let alpha = 1;
+
+  if (revealStyle === "fade") {
+    x = x0;
+    y = y0;
+    alpha = progress;
+  } else if (revealStyle === "sweep") {
+    x = x0;
+    y = y0;
+    w = fullW * progress;
+  } else if (revealStyle === "pop") {
+    const scale = Math.max(0, easeOutBack(progress));
+    w = fullW * scale;
+    h = fullH * scale;
+    x = cx - w / 2;
+    y = cy - h / 2;
+    radius = Math.min(Math.abs(w), Math.abs(h)) * 0.08;
+    alpha = Math.min(1, progress * 2);
+  } else {
+    w = fullW * progress;
+    h = fullH * progress;
+    x = cx - w / 2;
+    y = cy - h / 2;
+    radius = Math.min(w, h) * 0.08;
+  }
+
+  return {
+    x,
+    y,
+    width: Math.max(0, w),
+    height: Math.max(0, h),
+    radius: Math.max(0, radius),
+    alpha,
+  };
 }
 
 function roundedRectPath(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
