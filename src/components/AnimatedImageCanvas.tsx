@@ -490,7 +490,7 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
 
   return (
     <div className={className ?? ""}>
-      <div ref={stageRef} className={isFullscreen ? "bg-background flex min-h-screen items-center justify-center p-0" : ""}>
+      <div ref={stageRef} className={isFullscreen ? "bg-background flex min-h-screen items-center justify-center p-0" : "w-full h-full"}>
       <svg
         ref={svgRef}
         viewBox={`0 0 ${vbW} ${vbH}`}
