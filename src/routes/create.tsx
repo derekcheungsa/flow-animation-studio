@@ -179,6 +179,7 @@ function CreatePage() {
           <div className="flex-1 bg-zinc-50 ring-1 ring-black/5 rounded-2xl p-6 min-h-[400px] flex items-center justify-center">
             {imageResult ? (
               <AnimatedImageCanvas
+                ref={imageCanvasRef}
                 imageDataUrl={imageResult.imageDataUrl}
                 diagram={imageResult.diagram}
                 loop
