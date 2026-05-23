@@ -170,6 +170,8 @@ function CreatePage() {
                 className="w-full h-full"
                 showControls
                 animationKey={animKey}
+                speed={animSpeed}
+                onSpeedChange={setAnimSpeed}
               />
             ) : chart ? (
               <FlowchartCanvas chart={chart} loop className="w-full h-full" showControls animationKey={animKey} />
