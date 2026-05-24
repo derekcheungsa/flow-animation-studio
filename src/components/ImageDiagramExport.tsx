@@ -289,86 +289,17 @@ export function ImageDiagramExport({ canvasRef, fileName, disabled, audioBlob, a
         blob = new Blob([target.buffer], { type: "video/mp4" });
         ext = "mp4";
       } else {
-        // Deterministic MediaRecorder fallback: render every frame at a fixed
-        // export step so short reveal windows can't be skipped when rasterizing
-        // a complex SVG frame takes longer than 1/fps.
-        const stream = (canvas as HTMLCanvasElement).captureStream(fps) as MediaStream;
-        const videoTrack = stream.getVideoTracks()[0] as MediaStreamTrack & { requestFrame?: () => void };
+        const { default: WebMWriter } = await import("webm-writer");
+        const writer = new WebMWriter({ quality: 0.95, frameRate: fps });
 
-        let audioCtx: AudioContext | null = null;
-        let audioSource: AudioBufferSourceNode | null = null;
-        if (audioBlob) {
-          try {
-            audioCtx = new AudioContext();
-            const ab = await audioBlob.arrayBuffer();
-            const decoded = await audioCtx.decodeAudioData(ab.slice(0));
-            const dest = audioCtx.createMediaStreamDestination();
-            audioSource = audioCtx.createBufferSource();
-            audioSource.buffer = decoded;
-            audioSource.connect(dest);
-            dest.stream.getAudioTracks().forEach((t) => stream.addTrack(t));
-          } catch (e) {
-            console.error("Audio attach failed:", e);
-            toast.message("Couldn't attach narration audio — exporting video only");
-          }
-        }
-
-        const candidates = [
-          "video/webm;codecs=vp9,opus",
-          "video/webm;codecs=vp8,opus",
-          "video/webm",
-        ];
-        const mimeType =
-          candidates.find(
-            (m) => typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported(m)
-          ) ?? "video/webm";
-
-        const recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 6_000_000 });
-        const chunks: Blob[] = [];
-        recorder.ondataavailable = (e) => { if (e.data.size > 0) chunks.push(e.data); };
-        const stopped = new Promise<void>((resolve) => { recorder.onstop = () => resolve(); });
-
-        recorder.start(100);
-        const startTime = performance.now();
-        if (audioCtx && audioSource) {
-          if (audioCtx.state === "suspended") await audioCtx.resume();
-          audioSource.start();
-        }
-
-        const frameDelayMs = 1000 / fps;
         for (let f = 0; f < totalFrames; f++) {
-          const seconds = Math.min(visualDuration, f / fps);
-          await handle.renderFrameToCanvas(ctx, {
-            width: outW,
-            height: outH,
-            seconds,
-            backgroundFill: "#fafafa",
-          });
-          videoTrack.requestFrame?.();
+          await renderFrame(f);
+          writer.addFrame(canvas);
           setProgress((f + 1) / totalFrames);
-
-          // Pace to wall clock: MediaRecorder captures real time, so sleep
-          // until the next frame's wall-clock target. If render was slower
-          // than the budget we proceed immediately rather than stretching
-          // the recording.
-          const nextTarget = startTime + (f + 1) * frameDelayMs;
-          const remaining = nextTarget - performance.now();
-          if (remaining > 0) {
-            await new Promise<void>((resolve) => setTimeout(resolve, remaining));
-          }
         }
 
-        await new Promise<void>((resolve) => {
-          setTimeout(resolve, 120);
-        });
-
-        recorder.stop();
-        await stopped;
-        try { audioSource?.stop(); } catch {}
-        try { await audioCtx?.close(); } catch {}
-        setProgress(1);
-
-        blob = new Blob(chunks, { type: mimeType });
+        const silentBlob = await writer.complete();
+        blob = audioBlob ? await muxWebmWithAudio(silentBlob, audioBlob) : silentBlob;
         ext = "webm";
       }
 
