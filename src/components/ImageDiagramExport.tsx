@@ -299,7 +299,17 @@ export function ImageDiagramExport({ canvasRef, fileName, disabled, audioBlob, a
         }
 
         const silentBlob = await writer.complete();
-        blob = audioBlob ? await muxWebmWithAudio(silentBlob, audioBlob) : silentBlob;
+        if (audioBlob) {
+          try {
+            blob = await muxWebmWithAudio(silentBlob, audioBlob);
+          } catch (e) {
+            console.error("Audio mux failed:", e);
+            toast.message("Exported video without audio because audio muxing failed");
+            blob = silentBlob;
+          }
+        } else {
+          blob = silentBlob;
+        }
         ext = "webm";
       }
 
