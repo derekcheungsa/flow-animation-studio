@@ -21,103 +21,59 @@ function evenize(n: number): number {
   return n % 2 === 0 ? n : n - 1;
 }
 
-async function canWebCodecsH264(w: number, h: number, fps: number): Promise<boolean> {
-  if (typeof VideoEncoder === "undefined") return false;
-  try {
-    const res = await VideoEncoder.isConfigSupported({
-      codec: "avc1.42E01F",
-      width: w,
-      height: h,
-      framerate: fps,
-      bitrate: 6_000_000,
-    });
-    return !!res.supported;
-  } catch {
-    return false;
-  }
+interface VideoCodecChoice {
+  container: "mp4" | "webm";
+  ext: "mp4" | "webm";
+  mime: string;
+  videoCodecString: string;
+  // String form the muxer expects ("avc" for mp4-muxer; "V_VP9" / "V_VP8" for webm-muxer)
+  videoMuxerCodec: string;
 }
 
-async function canAACEncode(sampleRate: number, channels: number): Promise<boolean> {
-  if (typeof AudioEncoder === "undefined") return false;
-  try {
-    const res = await AudioEncoder.isConfigSupported({
-      codec: "mp4a.40.2",
-      sampleRate,
-      numberOfChannels: channels,
-      bitrate: 128_000,
-    });
-    return !!res.supported;
-  } catch {
-    return false;
-  }
+interface AudioCodecChoice {
+  audioCodecString: string;
+  audioMuxerCodec: string; // "aac" for mp4-muxer, "A_OPUS" for webm-muxer
 }
 
-const FFMPEG_CORE_BASE_URL = "https://unpkg.com/@ffmpeg/core@0.12.9/dist/esm";
-let ffmpegPromise: Promise<{
-  writeFile: (path: string, data: Uint8Array | string) => Promise<unknown>;
-  readFile: (path: string, encoding?: string) => Promise<Uint8Array | string>;
-  exec: (args: string[], timeout?: number) => Promise<number>;
-  deleteFile: (path: string) => Promise<unknown>;
-}> | null = null;
-
-async function getFfmpeg() {
-  if (!ffmpegPromise) {
-    ffmpegPromise = (async () => {
-      const [{ FFmpeg }, { toBlobURL }] = await Promise.all([
-        import("@ffmpeg/ffmpeg"),
-        import("@ffmpeg/util"),
-      ]);
-      const ffmpeg = new FFmpeg();
-      await ffmpeg.load({
-        coreURL: await toBlobURL(`${FFMPEG_CORE_BASE_URL}/ffmpeg-core.js`, "text/javascript"),
-        wasmURL: await toBlobURL(`${FFMPEG_CORE_BASE_URL}/ffmpeg-core.wasm`, "application/wasm"),
-        workerURL: await toBlobURL(`${FFMPEG_CORE_BASE_URL}/ffmpeg-core.worker.js`, "text/javascript"),
+async function pickVideoCodec(w: number, h: number, fps: number): Promise<VideoCodecChoice | null> {
+  if (typeof VideoEncoder === "undefined") return null;
+  const candidates: VideoCodecChoice[] = [
+    { container: "mp4",  ext: "mp4",  mime: "video/mp4",  videoCodecString: "avc1.42E01F", videoMuxerCodec: "avc" },
+    { container: "webm", ext: "webm", mime: "video/webm", videoCodecString: "vp09.00.10.08", videoMuxerCodec: "V_VP9" },
+    { container: "webm", ext: "webm", mime: "video/webm", videoCodecString: "vp8",           videoMuxerCodec: "V_VP8" },
+  ];
+  for (const c of candidates) {
+    try {
+      const res = await VideoEncoder.isConfigSupported({
+        codec: c.videoCodecString,
+        width: w,
+        height: h,
+        framerate: fps,
+        bitrate: 6_000_000,
       });
-      return ffmpeg;
-    })();
+      if (res.supported) return c;
+    } catch { /* try next */ }
   }
-  return ffmpegPromise;
+  return null;
 }
 
-async function muxWebmWithAudio(videoBlob: Blob, audioBlob: Blob) {
-  const [{ fetchFile }, ffmpeg] = await Promise.all([
-    import("@ffmpeg/util"),
-    getFfmpeg(),
-  ]);
-
-  const runId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  const videoIn = `input-${runId}.webm`;
-  const audioIn = `audio-${runId}.${audioBlob.type.includes("wav") ? "wav" : "mp3"}`;
-  const output = `output-${runId}.webm`;
-
-  await ffmpeg.writeFile(videoIn, await fetchFile(videoBlob));
-  await ffmpeg.writeFile(audioIn, await fetchFile(audioBlob));
-
-  try {
-    const code = await ffmpeg.exec([
-      "-i", videoIn,
-      "-i", audioIn,
-      "-map", "0:v:0",
-      "-map", "1:a:0",
-      "-c:v", "copy",
-      "-c:a", "libopus",
-      "-b:a", "128k",
-      "-shortest",
-      output,
-    ], 120_000);
-
-    if (code !== 0) throw new Error(`ffmpeg exited with code ${code}`);
-
-    const data = await ffmpeg.readFile(output);
-    const bytes = typeof data === "string" ? new TextEncoder().encode(data) : new Uint8Array(data);
-    return new Blob([bytes], { type: "video/webm" });
-  } finally {
-    await Promise.allSettled([
-      ffmpeg.deleteFile(videoIn),
-      ffmpeg.deleteFile(audioIn),
-      ffmpeg.deleteFile(output),
-    ]);
+async function pickAudioCodec(container: "mp4" | "webm", sampleRate: number, channels: number): Promise<AudioCodecChoice | null> {
+  if (typeof AudioEncoder === "undefined") return null;
+  const candidates: AudioCodecChoice[] = container === "mp4"
+    ? [{ audioCodecString: "mp4a.40.2", audioMuxerCodec: "aac" }]
+    : [{ audioCodecString: "opus",       audioMuxerCodec: "A_OPUS" }];
+  for (const c of candidates) {
+    try {
+      const res = await AudioEncoder.isConfigSupported({
+        codec: c.audioCodecString,
+        sampleRate,
+        numberOfChannels: channels,
+        bitrate: 128_000,
+      });
+      if (res.supported) return c;
+    } catch { /* try next */ }
   }
+  return null;
 }
 
 export function ImageDiagramExport({ canvasRef, fileName, disabled, audioBlob, audioDuration }: Props) {
@@ -159,166 +115,165 @@ export function ImageDiagramExport({ canvasRef, fileName, disabled, audioBlob, a
       const totalSeconds = Math.max(visualSecondsWithHold, audioBlob && audioDuration ? audioDuration : 0);
       const totalFrames = Math.max(1, Math.ceil(totalSeconds * fps));
 
-      const useWebCodecs = await canWebCodecsH264(outW, outH, fps);
-      console.log("[export] path:", useWebCodecs ? "WebCodecs MP4" : "WebM fallback", "audioBlob:", !!audioBlob, "audioDuration:", audioDuration, "visualDuration:", visualDuration, "totalSeconds:", totalSeconds);
-      toast.message(`Exporting via ${useWebCodecs ? "MP4 (WebCodecs)" : "WebM fallback"}${audioBlob ? " + audio" : ""}`);
+      const videoChoice = await pickVideoCodec(outW, outH, fps);
+      if (!videoChoice) {
+        toast.error("This browser doesn't support WebCodecs video encoding — try Chrome, Edge, or Safari 17+");
+        return;
+      }
 
+      // Decode narration audio (if any) up-front so we can configure the muxer.
+      let audioBuffer: AudioBuffer | null = null;
+      let audioChoice: AudioCodecChoice | null = null;
+      if (audioBlob) {
+        try {
+          const ac = new AudioContext();
+          const ab = await audioBlob.arrayBuffer();
+          audioBuffer = await ac.decodeAudioData(ab.slice(0));
+          await ac.close();
+          audioChoice = await pickAudioCodec(videoChoice.container, audioBuffer.sampleRate, Math.min(2, audioBuffer.numberOfChannels));
+          if (!audioChoice) toast.message("Audio encoding unsupported here — exporting video only");
+        } catch (e) {
+          console.error("Audio decode failed:", e);
+          toast.message("Couldn't decode narration audio — exporting video only");
+        }
+      }
 
+      console.log("[export] video:", videoChoice.videoCodecString, "container:", videoChoice.container, "audio:", audioChoice?.audioCodecString ?? "none", "audioBlob:", !!audioBlob, "audioDuration:", audioDuration, "visualDuration:", visualDuration, "totalSeconds:", totalSeconds);
+      toast.message(`Exporting ${videoChoice.ext.toUpperCase()} (${videoChoice.videoCodecString.split(".")[0]})${audioChoice ? " + audio" : ""}`);
 
       const renderFrame = async (f: number) => {
         const seconds = Math.min(visualDuration, f / fps);
         await handle.renderFrameToCanvas(ctx, { width: outW, height: outH, seconds, backgroundFill: "#fafafa" });
       };
 
-      let blob: Blob;
-      let ext: "mp4" | "webm";
+      // Build the right muxer for the chosen container.
+      const audioChannels = audioBuffer && audioChoice ? Math.min(2, audioBuffer.numberOfChannels) : 0;
+      const audioSampleRate = audioBuffer?.sampleRate ?? 0;
 
-      if (useWebCodecs) {
-        // Decode audio (if any) up-front so we can configure the muxer.
-        let audioBuffer: AudioBuffer | null = null;
-        let includeAudio = false;
-        if (audioBlob) {
-          try {
-            const ac = new AudioContext();
-            const ab = await audioBlob.arrayBuffer();
-            audioBuffer = await ac.decodeAudioData(ab.slice(0));
-            await ac.close();
-            includeAudio = await canAACEncode(audioBuffer.sampleRate, Math.min(2, audioBuffer.numberOfChannels));
-            if (!includeAudio) toast.message("AAC encoding unsupported here — exporting video only");
-          } catch (e) {
-            console.error("Audio decode failed:", e);
-            toast.message("Couldn't decode narration audio — exporting video only");
-          }
-        }
+      interface MuxerLike {
+        addVideoChunk: (chunk: EncodedVideoChunk, meta?: EncodedVideoChunkMetadata) => void;
+        addAudioChunk: (chunk: EncodedAudioChunk, meta?: EncodedAudioChunkMetadata) => void;
+        finalize: () => void;
+      }
+      let muxer: MuxerLike;
+      let getBuffer: () => ArrayBuffer;
 
+      if (videoChoice.container === "mp4") {
         const { Muxer, ArrayBufferTarget } = await import("mp4-muxer");
-        const audioChannels = audioBuffer ? Math.min(2, audioBuffer.numberOfChannels) : 0;
-        const audioSampleRate = audioBuffer?.sampleRate ?? 0;
         const target = new ArrayBufferTarget();
-        const muxer = new Muxer({
+        const m = new Muxer({
           target,
-          video: { codec: "avc", width: outW, height: outH, frameRate: fps },
-          ...(includeAudio && audioBuffer
-            ? { audio: { codec: "aac", numberOfChannels: audioChannels, sampleRate: audioSampleRate } }
+          video: { codec: videoChoice.videoMuxerCodec as "avc", width: outW, height: outH, frameRate: fps },
+          ...(audioChoice && audioBuffer
+            ? { audio: { codec: audioChoice.audioMuxerCodec as "aac", numberOfChannels: audioChannels, sampleRate: audioSampleRate } }
             : {}),
           fastStart: "in-memory",
         });
-
-        const videoEncoder = new VideoEncoder({
-          output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
-          error: (e) => { throw e; },
-        });
-        videoEncoder.configure({
-          codec: "avc1.42E01F",
-          width: outW,
-          height: outH,
-          framerate: fps,
-          bitrate: 6_000_000,
-        });
-
-        // Audio encoder (optional)
-        let audioEncoder: AudioEncoder | null = null;
-        if (includeAudio && audioBuffer) {
-          audioEncoder = new AudioEncoder({
-            output: (chunk, meta) => muxer.addAudioChunk(chunk, meta),
-            error: (e) => { throw e; },
-          });
-          audioEncoder.configure({
-            codec: "mp4a.40.2",
-            sampleRate: audioSampleRate,
-            numberOfChannels: audioChannels,
-            bitrate: 128_000,
-          });
-
-          // Slice the buffer into ~20ms chunks of interleaved float32 PCM.
-          const frameSize = Math.round(audioSampleRate * 0.02);
-          const totalSamples = audioBuffer.length;
-          const ch0 = audioBuffer.getChannelData(0);
-          const ch1 = audioChannels > 1
-            ? (audioBuffer.numberOfChannels > 1 ? audioBuffer.getChannelData(1) : ch0)
-            : null;
-
-          for (let offset = 0; offset < totalSamples; offset += frameSize) {
-            const count = Math.min(frameSize, totalSamples - offset);
-            const interleaved = new Float32Array(count * audioChannels);
-            if (audioChannels === 1) {
-              interleaved.set(ch0.subarray(offset, offset + count));
-            } else {
-              for (let i = 0; i < count; i++) {
-                interleaved[i * 2] = ch0[offset + i];
-                interleaved[i * 2 + 1] = ch1![offset + i];
-              }
-            }
-            const timestamp = Math.round((offset / audioSampleRate) * 1_000_000);
-            const ad = new AudioData({
-              format: "f32",
-              sampleRate: audioSampleRate,
-              numberOfFrames: count,
-              numberOfChannels: audioChannels,
-              timestamp,
-              data: interleaved,
-            });
-            audioEncoder.encode(ad);
-            ad.close();
-          }
-        }
-
-        const usPerFrame = 1_000_000 / fps;
-        for (let f = 0; f < totalFrames; f++) {
-          await renderFrame(f);
-          const frame = new VideoFrame(canvas, {
-            timestamp: Math.round(f * usPerFrame),
-            duration: Math.round(usPerFrame),
-          });
-          videoEncoder.encode(frame, { keyFrame: f % (fps * 2) === 0 });
-          frame.close();
-          setProgress((f + 1) / totalFrames);
-          if (videoEncoder.encodeQueueSize > 30) {
-            // MessageChannel-based yield — not throttled when the tab is in the
-            // background (setTimeout is clamped to ~1s in hidden tabs).
-            await new Promise<void>((r) => {
-              const drain = () => {
-                if (videoEncoder.encodeQueueSize <= 10) return r();
-                const ch = new MessageChannel();
-                ch.port1.onmessage = () => { ch.port1.close(); drain(); };
-                ch.port2.postMessage(0);
-              };
-              drain();
-            });
-          }
-        }
-        await videoEncoder.flush();
-        videoEncoder.close();
-        if (audioEncoder) { await audioEncoder.flush(); audioEncoder.close(); }
-        muxer.finalize();
-        blob = new Blob([target.buffer], { type: "video/mp4" });
-        ext = "mp4";
+        muxer = m as unknown as MuxerLike;
+        getBuffer = () => target.buffer;
       } else {
-        const { default: WebMWriter } = await import("webm-writer");
-        const writer = new WebMWriter({ quality: 0.95, frameRate: fps });
-
-        for (let f = 0; f < totalFrames; f++) {
-          await renderFrame(f);
-          writer.addFrame(canvas);
-          setProgress((f + 1) / totalFrames);
-        }
-
-        const silentBlob = await writer.complete();
-        if (audioBlob) {
-          try {
-            blob = await muxWebmWithAudio(silentBlob, audioBlob);
-          } catch (e) {
-            console.error("Audio mux failed:", e);
-            toast.message("Exported video without audio because audio muxing failed");
-            blob = silentBlob;
-          }
-        } else {
-          blob = silentBlob;
-        }
-        ext = "webm";
+        const { Muxer, ArrayBufferTarget } = await import("webm-muxer");
+        const target = new ArrayBufferTarget();
+        const m = new Muxer({
+          target,
+          video: { codec: videoChoice.videoMuxerCodec as "V_VP9" | "V_VP8", width: outW, height: outH, frameRate: fps },
+          ...(audioChoice && audioBuffer
+            ? { audio: { codec: "A_OPUS", numberOfChannels: audioChannels, sampleRate: audioSampleRate } }
+            : {}),
+        });
+        muxer = m as unknown as MuxerLike;
+        getBuffer = () => target.buffer;
       }
 
+      const videoEncoder = new VideoEncoder({
+        output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
+        error: (e) => { throw e; },
+      });
+      videoEncoder.configure({
+        codec: videoChoice.videoCodecString,
+        width: outW,
+        height: outH,
+        framerate: fps,
+        bitrate: 6_000_000,
+      });
 
+      let audioEncoder: AudioEncoder | null = null;
+      if (audioChoice && audioBuffer) {
+        audioEncoder = new AudioEncoder({
+          output: (chunk, meta) => muxer.addAudioChunk(chunk, meta),
+          error: (e) => { throw e; },
+        });
+        audioEncoder.configure({
+          codec: audioChoice.audioCodecString,
+          sampleRate: audioSampleRate,
+          numberOfChannels: audioChannels,
+          bitrate: 128_000,
+        });
+
+        // Slice into ~20 ms interleaved float32 PCM frames.
+        const frameSize = Math.round(audioSampleRate * 0.02);
+        const totalSamples = audioBuffer.length;
+        const ch0 = audioBuffer.getChannelData(0);
+        const ch1 = audioChannels > 1
+          ? (audioBuffer.numberOfChannels > 1 ? audioBuffer.getChannelData(1) : ch0)
+          : null;
+
+        for (let offset = 0; offset < totalSamples; offset += frameSize) {
+          const count = Math.min(frameSize, totalSamples - offset);
+          const interleaved = new Float32Array(count * audioChannels);
+          if (audioChannels === 1) {
+            interleaved.set(ch0.subarray(offset, offset + count));
+          } else {
+            for (let i = 0; i < count; i++) {
+              interleaved[i * 2] = ch0[offset + i];
+              interleaved[i * 2 + 1] = ch1![offset + i];
+            }
+          }
+          const timestamp = Math.round((offset / audioSampleRate) * 1_000_000);
+          const ad = new AudioData({
+            format: "f32",
+            sampleRate: audioSampleRate,
+            numberOfFrames: count,
+            numberOfChannels: audioChannels,
+            timestamp,
+            data: interleaved,
+          });
+          audioEncoder.encode(ad);
+          ad.close();
+        }
+      }
+
+      const usPerFrame = 1_000_000 / fps;
+      for (let f = 0; f < totalFrames; f++) {
+        await renderFrame(f);
+        const frame = new VideoFrame(canvas, {
+          timestamp: Math.round(f * usPerFrame),
+          duration: Math.round(usPerFrame),
+        });
+        videoEncoder.encode(frame, { keyFrame: f % (fps * 2) === 0 });
+        frame.close();
+        setProgress((f + 1) / totalFrames);
+        if (videoEncoder.encodeQueueSize > 30) {
+          // MessageChannel-based yield — not throttled when the tab is in the
+          // background (setTimeout is clamped to ~1s in hidden tabs).
+          await new Promise<void>((r) => {
+            const drain = () => {
+              if (videoEncoder.encodeQueueSize <= 10) return r();
+              const ch = new MessageChannel();
+              ch.port1.onmessage = () => { ch.port1.close(); drain(); };
+              ch.port2.postMessage(0);
+            };
+            drain();
+          });
+        }
+      }
+      await videoEncoder.flush();
+      videoEncoder.close();
+      if (audioEncoder) { await audioEncoder.flush(); audioEncoder.close(); }
+      muxer.finalize();
+
+      const blob = new Blob([getBuffer()], { type: videoChoice.mime });
+      const ext = videoChoice.ext;
 
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
@@ -328,7 +283,7 @@ export function ImageDiagramExport({ canvasRef, fileName, disabled, audioBlob, a
       a.click();
       document.body.removeChild(a);
       setTimeout(() => URL.revokeObjectURL(url), 1000);
-      toast.success(`Exported as ${ext.toUpperCase()}`);
+      toast.success(`Exported as ${ext.toUpperCase()}${audioChoice ? " with audio" : ""}`);
     } catch (e) {
       console.error("Export failed:", e);
       toast.error(`Export failed: ${(e as Error)?.message ?? "unknown"}`);
