@@ -392,10 +392,19 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
     : -1;
   const activeSegment = activeSegmentIdx >= 0 ? scriptTimeline!.segments[activeSegmentIdx] : null;
 
-  const waitForSvgCommit = () =>
+  // MessageChannel-based yield. Unlike rAF (paused in background tabs) and
+  // setTimeout (clamped to ~1s in background), MessagePort messages keep
+  // firing at full speed when the tab is hidden, so exports keep progressing.
+  const yieldToEventLoop = () =>
     new Promise<void>((resolve) => {
-      requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+      const ch = new MessageChannel();
+      ch.port1.onmessage = () => {
+        ch.port1.close();
+        resolve();
+      };
+      ch.port2.postMessage(0);
     });
+  const waitForSvgCommit = yieldToEventLoop;
 
   // Keep current timeline reachable from export closures so a new upload
   // (which rebuilds the timeline) doesn't leave the export stuck on a stale
@@ -436,18 +445,37 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
     const svgBlob = new Blob([serialized], { type: "image/svg+xml;charset=utf-8" });
     const url = URL.createObjectURL(svgBlob);
     try {
-      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-        const i = new Image();
-        i.onload = () => resolve(i);
-        i.onerror = () => reject(new Error("Failed to rasterize SVG frame"));
-        i.src = url;
-      });
-
-      ctx.save();
-      ctx.fillStyle = options.backgroundFill ?? "#fafafa";
-      ctx.fillRect(0, 0, options.width, options.height);
-      ctx.drawImage(img, drawX, drawY, drawW, drawH);
-      ctx.restore();
+      // Prefer createImageBitmap when available — unlike <img>.decode it runs
+      // off-thread and is not deferred when the tab is in the background.
+      let drew = false;
+      if (typeof createImageBitmap === "function") {
+        try {
+          const bmp = await createImageBitmap(svgBlob);
+          ctx.save();
+          ctx.fillStyle = options.backgroundFill ?? "#fafafa";
+          ctx.fillRect(0, 0, options.width, options.height);
+          ctx.drawImage(bmp, drawX, drawY, drawW, drawH);
+          ctx.restore();
+          bmp.close?.();
+          drew = true;
+        } catch {
+          // Some browsers (Safari) can't decode SVG via createImageBitmap;
+          // fall through to the <img> path below.
+        }
+      }
+      if (!drew) {
+        const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+          const i = new Image();
+          i.onload = () => resolve(i);
+          i.onerror = () => reject(new Error("Failed to rasterize SVG frame"));
+          i.src = url;
+        });
+        ctx.save();
+        ctx.fillStyle = options.backgroundFill ?? "#fafafa";
+        ctx.fillRect(0, 0, options.width, options.height);
+        ctx.drawImage(img, drawX, drawY, drawW, drawH);
+        ctx.restore();
+      }
     } finally {
       URL.revokeObjectURL(url);
     }

@@ -274,11 +274,16 @@ export function ImageDiagramExport({ canvasRef, fileName, disabled, audioBlob, a
           frame.close();
           setProgress((f + 1) / totalFrames);
           if (videoEncoder.encodeQueueSize > 30) {
+            // MessageChannel-based yield — not throttled when the tab is in the
+            // background (setTimeout is clamped to ~1s in hidden tabs).
             await new Promise<void>((r) => {
-              const wait = () => videoEncoder.encodeQueueSize > 10
-                ? setTimeout(wait, 5)
-                : r();
-              wait();
+              const drain = () => {
+                if (videoEncoder.encodeQueueSize <= 10) return r();
+                const ch = new MessageChannel();
+                ch.port1.onmessage = () => { ch.port1.close(); drain(); };
+                ch.port2.postMessage(0);
+              };
+              drain();
             });
           }
         }
