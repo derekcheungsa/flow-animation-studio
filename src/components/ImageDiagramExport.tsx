@@ -90,7 +90,7 @@ async function muxWebmWithAudio(videoBlob: Blob, audioBlob: Blob) {
   const audioIn = `audio-${runId}.${audioBlob.type.includes("wav") ? "wav" : "mp3"}`;
   const output = `output-${runId}.webm`;
 
-  await ffmpeg.writeFile(videoIn, await fetchFile(audioBlob ? videoBlob : videoBlob));
+  await ffmpeg.writeFile(videoIn, await fetchFile(videoBlob));
   await ffmpeg.writeFile(audioIn, await fetchFile(audioBlob));
 
   try {
@@ -109,7 +109,8 @@ async function muxWebmWithAudio(videoBlob: Blob, audioBlob: Blob) {
     if (code !== 0) throw new Error(`ffmpeg exited with code ${code}`);
 
     const data = await ffmpeg.readFile(output);
-    return new Blob([data], { type: "video/webm" });
+    const bytes = typeof data === "string" ? new TextEncoder().encode(data) : new Uint8Array(data);
+    return new Blob([bytes], { type: "video/webm" });
   } finally {
     await Promise.allSettled([
       ffmpeg.deleteFile(videoIn),
