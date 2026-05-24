@@ -52,6 +52,73 @@ async function canAACEncode(sampleRate: number, channels: number): Promise<boole
   }
 }
 
+const FFMPEG_CORE_BASE_URL = "https://unpkg.com/@ffmpeg/core@0.12.9/dist/esm";
+let ffmpegPromise: Promise<{
+  writeFile: (path: string, data: Uint8Array | string) => Promise<unknown>;
+  readFile: (path: string, encoding?: string) => Promise<Uint8Array | string>;
+  exec: (args: string[], timeout?: number) => Promise<number>;
+  deleteFile: (path: string) => Promise<unknown>;
+}> | null = null;
+
+async function getFfmpeg() {
+  if (!ffmpegPromise) {
+    ffmpegPromise = (async () => {
+      const [{ FFmpeg }, { toBlobURL }] = await Promise.all([
+        import("@ffmpeg/ffmpeg"),
+        import("@ffmpeg/util"),
+      ]);
+      const ffmpeg = new FFmpeg();
+      await ffmpeg.load({
+        coreURL: await toBlobURL(`${FFMPEG_CORE_BASE_URL}/ffmpeg-core.js`, "text/javascript"),
+        wasmURL: await toBlobURL(`${FFMPEG_CORE_BASE_URL}/ffmpeg-core.wasm`, "application/wasm"),
+        workerURL: await toBlobURL(`${FFMPEG_CORE_BASE_URL}/ffmpeg-core.worker.js`, "text/javascript"),
+      });
+      return ffmpeg;
+    })();
+  }
+  return ffmpegPromise;
+}
+
+async function muxWebmWithAudio(videoBlob: Blob, audioBlob: Blob) {
+  const [{ fetchFile }, ffmpeg] = await Promise.all([
+    import("@ffmpeg/util"),
+    getFfmpeg(),
+  ]);
+
+  const runId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const videoIn = `input-${runId}.webm`;
+  const audioIn = `audio-${runId}.${audioBlob.type.includes("wav") ? "wav" : "mp3"}`;
+  const output = `output-${runId}.webm`;
+
+  await ffmpeg.writeFile(videoIn, await fetchFile(audioBlob ? videoBlob : videoBlob));
+  await ffmpeg.writeFile(audioIn, await fetchFile(audioBlob));
+
+  try {
+    const code = await ffmpeg.exec([
+      "-i", videoIn,
+      "-i", audioIn,
+      "-map", "0:v:0",
+      "-map", "1:a:0",
+      "-c:v", "copy",
+      "-c:a", "libopus",
+      "-b:a", "128k",
+      "-shortest",
+      output,
+    ], 120_000);
+
+    if (code !== 0) throw new Error(`ffmpeg exited with code ${code}`);
+
+    const data = await ffmpeg.readFile(output);
+    return new Blob([data], { type: "video/webm" });
+  } finally {
+    await Promise.allSettled([
+      ffmpeg.deleteFile(videoIn),
+      ffmpeg.deleteFile(audioIn),
+      ffmpeg.deleteFile(output),
+    ]);
+  }
+}
+
 export function ImageDiagramExport({ canvasRef, fileName, disabled, audioBlob, audioDuration }: Props) {
   const [exporting, setExporting] = useState(false);
   const [aspect, setAspect] = useState<AspectKey>("16:9");
