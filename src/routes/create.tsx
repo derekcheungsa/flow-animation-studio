@@ -293,17 +293,20 @@ function CreatePage() {
                   // ElevenLabs char timestamps. Falls back to linear scale
                   // if alignment is missing or doesn't match the script.
                   const timings = buildSentenceTimings(script, tts.alignment);
-                  if (timings && timings.length === res.timeline.segments.length) {
-                    const last = timings[timings.length - 1];
+                  const usedCharTimings =
+                    timings && timings.length === res.timeline.segments.length;
+                  if (usedCharTimings) {
+                    const last = timings![timings!.length - 1];
                     nextTimeline = {
                       ...res.timeline,
                       totalMs: Math.max(last.endMs, (nextDuration ?? 0) * 1000),
                       segments: res.timeline.segments.map((s, i) => ({
                         ...s,
-                        startMs: timings[i].startMs,
-                        endMs: timings[i].endMs,
+                        startMs: timings![i].startMs,
+                        endMs: timings![i].endMs,
                       })),
                     };
+                    console.log("[align] using ElevenLabs char-level timings");
                   } else if (nextDuration && nextDuration > 0.5 && res.timeline.totalMs > 0) {
                     const scale = (nextDuration * 1000) / res.timeline.totalMs;
                     nextTimeline = {
@@ -315,6 +318,9 @@ function CreatePage() {
                         endMs: s.endMs * scale,
                       })),
                     };
+                    console.log(
+                      `[align] char timings unavailable (alignment=${!!tts.alignment}); scaled by audio duration ${nextDuration.toFixed(2)}s`
+                    );
                   }
                 } else {
                   toast.message(`Narration audio failed: ${tts.error}`);
