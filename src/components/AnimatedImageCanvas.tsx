@@ -445,18 +445,37 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
     const svgBlob = new Blob([serialized], { type: "image/svg+xml;charset=utf-8" });
     const url = URL.createObjectURL(svgBlob);
     try {
-      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-        const i = new Image();
-        i.onload = () => resolve(i);
-        i.onerror = () => reject(new Error("Failed to rasterize SVG frame"));
-        i.src = url;
-      });
-
-      ctx.save();
-      ctx.fillStyle = options.backgroundFill ?? "#fafafa";
-      ctx.fillRect(0, 0, options.width, options.height);
-      ctx.drawImage(img, drawX, drawY, drawW, drawH);
-      ctx.restore();
+      // Prefer createImageBitmap when available — unlike <img>.decode it runs
+      // off-thread and is not deferred when the tab is in the background.
+      let drew = false;
+      if (typeof createImageBitmap === "function") {
+        try {
+          const bmp = await createImageBitmap(svgBlob);
+          ctx.save();
+          ctx.fillStyle = options.backgroundFill ?? "#fafafa";
+          ctx.fillRect(0, 0, options.width, options.height);
+          ctx.drawImage(bmp, drawX, drawY, drawW, drawH);
+          ctx.restore();
+          bmp.close?.();
+          drew = true;
+        } catch {
+          // Some browsers (Safari) can't decode SVG via createImageBitmap;
+          // fall through to the <img> path below.
+        }
+      }
+      if (!drew) {
+        const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+          const i = new Image();
+          i.onload = () => resolve(i);
+          i.onerror = () => reject(new Error("Failed to rasterize SVG frame"));
+          i.src = url;
+        });
+        ctx.save();
+        ctx.fillStyle = options.backgroundFill ?? "#fafafa";
+        ctx.fillRect(0, 0, options.width, options.height);
+        ctx.drawImage(img, drawX, drawY, drawW, drawH);
+        ctx.restore();
+      }
     } finally {
       URL.revokeObjectURL(url);
     }
