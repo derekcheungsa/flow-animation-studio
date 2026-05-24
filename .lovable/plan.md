@@ -1,42 +1,72 @@
-## Problem
+# Better script ↔ animation alignment
 
-In the MediaRecorder (WebM) fallback path in `src/components/ImageDiagramExport.tsx`, the export now renders correctly but the resulting video is much longer than the preview (~41s preview → ~100s export).
+## Why it's off today
 
-## Root cause
+Two independent things are called "alignment", and one of them is the real culprit:
 
-The current loop does:
+1. **Mapping** — which node/edge each sentence reveals. Done by `google/gemini-3.1-pro-preview` in `alignScriptToDiagram` with a token-overlap repair pass. This part is usually fine.
+2. **Timing** — *when* each sentence starts. Today this is faked: `tts.functions.ts` returns only the MP3, and `alignScriptToDiagram` estimates each sentence's duration as `wordCount * (60000 / wpm)` (default 160 wpm, 600 ms floor). Real speech doesn't obey that — pauses, commas, names, emphasis, breath, and ElevenLabs's own prosody all drift it. After a few sentences the cumulative error is a second or more, so reveals fire on the wrong words even when the mapping is correct.
 
-```
-for each frame:
-  await renderFrameToCanvas(...)   // takes R ms
-  requestFrame()
-  await sleep(1000/fps)            // 41 ms at 24 fps
-```
+The fix that actually moves the needle is replacing the estimate with **real timestamps from the TTS**.
 
-`MediaRecorder` records the canvas in **wall-clock time**, not by frame count. Each iteration takes `R + 41ms`, so total recording time becomes `totalFrames * (R + 41ms)`, which is well over the intended `totalFrames / fps` seconds whenever rasterizing an SVG frame takes more than a couple of ms. Audio (~41s) plays for its real duration and the rest of the video is just the final frame held — producing the ~100s output the user is seeing.
+## Plan
 
-The previous bug (skipped middle animations) came from the opposite mistake: sampling by wall clock and dropping frames. We need pacing that is both **deterministic per frame** and **real-time aligned**.
+### 1. Get real per-character timestamps from ElevenLabs
 
-## Fix
+Switch `synthesizeNarration` to the `/v1/text-to-speech/{voice_id}/with-timestamps` endpoint. It returns the same MP3 plus a `normalized_alignment` payload with `characters[]`, `character_start_times_seconds[]`, `character_end_times_seconds[]`.
 
-Anchor each frame to an absolute wall-clock target relative to a `startTime = performance.now()` captured right before `recorder.start()` (and right when `audioSource.start()` is called, so A/V stay aligned):
+Update the result shape:
 
-```
-target_for_frame_f = startTime + (f * 1000 / fps)
-render frame f
-requestFrame()
-sleep until performance.now() >= target_for_frame_f + 1000/fps  // i.e. target of next frame
+```ts
+{ ok: true,
+  audioBase64, mimeType: "audio/mpeg", byteLength,
+  alignment: { chars: string[]; startMs: number[]; endMs: number[] } }
 ```
 
-If a frame renders faster than the budget, we sleep the remainder (recorder captures it for the full 1/fps slice). If it renders slower, we skip the sleep and continue immediately — the recorder will have held the previous canvas contents for that gap, but total duration stays bounded to roughly `totalFrames / fps` instead of `totalFrames * (R + 1/fps)`.
+(Keep `output_format=mp3_44100_128`.)
 
-After the loop, sleep only a short settle delay (`~120ms`) before `recorder.stop()` so the final frame is captured but we don't tack on extra tail.
+### 2. Derive sentence boundaries from the char timeline
 
-### Files
+In a new helper (`buildSentenceTimings(script, alignment)`):
 
-- `src/components/ImageDiagramExport.tsx` — replace the fixed `setTimeout(frameDelayMs)` pacing inside the fallback `for` loop with wall-clock target pacing anchored to `startTime` taken at `recorder.start()` / `audioSource.start()`. WebCodecs branch is unchanged (it uses explicit per-frame timestamps and is already correct).
+- Run the existing `splitSentences()` on the script.
+- Walk the character stream and the sentence list in parallel, matching by collapsed-whitespace position (ElevenLabs's `characters` array tracks the input string 1:1, modulo normalization — we already pass the same `script` to TTS).
+- For each sentence, `startMs = startMs[firstCharIdx]`, `endMs = endMs[lastCharIdx]`.
+- Fallback: if the char stream is missing/short (older model, error), fall back to the current wpm estimate so nothing breaks.
+
+### 3. Use real timings in `alignScriptToDiagram`
+
+- Add an optional `alignment` field to its input (same shape as #1).
+- When present, replace the `msPerWord`/cursor loop at lines 670-678 with the real `startMs`/`endMs` from `buildSentenceTimings`.
+- `totalMs` becomes the last sentence's `endMs` (or audio duration if we pass it through).
+- Keep the mapping logic (`reassigned`) unchanged — only timing changes.
+
+### 4. Wire the caller
+
+Find the component that calls `synthesizeNarration` and then `alignScriptToDiagram` (likely in `src/components/AnimatedImageCanvas.tsx` or a sibling), and pass the alignment payload through. No UI change required.
+
+### 5. Small mapping-quality wins (cheap, additive)
+
+While we're in `ALIGN_SYSTEM`:
+
+- Add: *"If a sentence is the first time a label is paraphrased, reveal it there even if a later sentence repeats the word."* (Reinforces the existing "earliest sentence" rule, which the model sometimes violates on long scripts.)
+- Bump `tool_choice` reasoning by trying `openai/gpt-5` as a fallback when the first call returns zero reveals — current model occasionally returns empty mappings on dense diagrams.
+
+These are optional polish; #1–#4 are the real fix.
+
+## Files touched
+
+- `src/lib/flowchart/tts.functions.ts` — switch endpoint, return alignment.
+- `src/lib/flowchart/ai.functions.ts` — accept alignment input, replace estimated timing, minor prompt tweak.
+- Whichever component orchestrates TTS + alignment — thread the new field through.
 
 ## Verification
 
-- Export a clip whose preview is ~41s and confirm the resulting WebM is ~41s (±~0.5s), audio aligned.
-- Confirm all reveal segments still appear (no regression of the earlier "first animation only" bug) since every frame index `f` is still rendered exactly once in order.
+- Generate narration + alignment for a 6–10 sentence script.
+- Confirm sentence `startMs` values match where you actually hear each sentence start in the MP3 (±100 ms), not the wpm estimate (which today drifts by 1–3 s).
+- Confirm reveals visually fire on the right phrase during playback and in the exported video.
+
+## Out of scope
+
+- Re-recording / editing audio.
+- A manual drag-to-nudge timeline UI (worth considering later, but real timestamps should make it unnecessary for most scripts).
