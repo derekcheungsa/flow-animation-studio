@@ -392,10 +392,19 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
     : -1;
   const activeSegment = activeSegmentIdx >= 0 ? scriptTimeline!.segments[activeSegmentIdx] : null;
 
-  const waitForSvgCommit = () =>
+  // MessageChannel-based yield. Unlike rAF (paused in background tabs) and
+  // setTimeout (clamped to ~1s in background), MessagePort messages keep
+  // firing at full speed when the tab is hidden, so exports keep progressing.
+  const yieldToEventLoop = () =>
     new Promise<void>((resolve) => {
-      requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+      const ch = new MessageChannel();
+      ch.port1.onmessage = () => {
+        ch.port1.close();
+        resolve();
+      };
+      ch.port2.postMessage(0);
     });
+  const waitForSvgCommit = yieldToEventLoop;
 
   // Keep current timeline reachable from export closures so a new upload
   // (which rebuilds the timeline) doesn't leave the export stuck on a stale
