@@ -20,8 +20,12 @@ export function splitSentences(script: string): string[] {
 }
 
 // Given a script and the TTS char alignment, produce [startMs, endMs] for
-// each sentence by walking both streams in parallel, ignoring whitespace
-// differences. Returns null on mismatch so caller can fall back.
+// each sentence.
+//
+// ElevenLabs raw `alignment` returns `characters` that are 1:1 with the text
+// we sent. We rebuild the original script from `chars`, locate each sentence
+// inside it by substring search (advancing a cursor), then read timestamps
+// at those indices. Returns null on any mismatch so caller can fall back.
 export function buildSentenceTimings(
   script: string,
   alignment: CharAlignment | undefined | null
@@ -33,63 +37,31 @@ export function buildSentenceTimings(
   const sentences = splitSentences(script);
   if (!sentences.length) return null;
 
-  // Build a normalized char stream from alignment, remembering original index.
-  const stream: { ch: string; i: number }[] = [];
-  for (let i = 0; i < alignment.chars.length; i++) {
-    const c = alignment.chars[i];
-    if (!c) continue;
-    // Skip whitespace in the matcher but track where it lands.
-    if (/\s/.test(c)) continue;
-    stream.push({ ch: c.toLowerCase(), i });
-  }
-
+  const reconstructed = alignment.chars.join("");
   const out: { startMs: number; endMs: number }[] = [];
   let cursor = 0;
 
   for (const sentence of sentences) {
-    const sChars = sentence.replace(/\s+/g, "").toLowerCase();
-    if (!sChars.length) {
-      out.push({ startMs: 0, endMs: 0 });
-      continue;
+    const idx = reconstructed.indexOf(sentence, cursor);
+    if (idx < 0) return null; // mismatch — caller falls back
+
+    const startCharIdx = idx;
+    const endCharIdx = idx + sentence.length - 1;
+    if (endCharIdx >= alignment.startMs.length) return null;
+
+    const startMs = alignment.startMs[startCharIdx];
+    const endMs = alignment.endMs[endCharIdx];
+    if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs < startMs) {
+      return null;
     }
 
-    // Find sentence start: scan forward from cursor until enough leading
-    // chars match. Allow modest skip in case TTS normalized chars (e.g.
-    // expanded numerals) — but cap the skip to avoid runaway drift.
-    let firstIdx = -1;
-    const probe = sChars.slice(0, Math.min(6, sChars.length));
-    for (let k = cursor; k <= stream.length - probe.length; k++) {
-      let ok = true;
-      for (let p = 0; p < probe.length; p++) {
-        if (stream[k + p].ch !== probe[p]) {
-          ok = false;
-          break;
-        }
-      }
-      if (ok) {
-        firstIdx = k;
-        break;
-      }
-      if (k - cursor > 200) break; // cap drift search
-    }
-    if (firstIdx < 0) return null; // mismatch — fall back
-
-    // Walk the matched sentence char-by-char (best-effort) to find last idx.
-    let lastIdx = firstIdx;
-    let sp = 0;
-    for (let k = firstIdx; k < stream.length && sp < sChars.length; k++) {
-      if (stream[k].ch === sChars[sp]) {
-        lastIdx = k;
-        sp++;
-      }
-      // Tolerate small differences — don't bail, just keep walking.
-      if (k - firstIdx > sChars.length * 3) break;
-    }
-
-    const startMs = alignment.startMs[stream[firstIdx].i] ?? 0;
-    const endMs = alignment.endMs[stream[lastIdx].i] ?? startMs;
     out.push({ startMs, endMs });
-    cursor = lastIdx + 1;
+    cursor = endCharIdx + 1;
+  }
+
+  // Sanity: must be monotonic non-decreasing.
+  for (let i = 1; i < out.length; i++) {
+    if (out[i].startMs < out[i - 1].startMs) return null;
   }
 
   return out;
