@@ -52,6 +52,74 @@ async function canAACEncode(sampleRate: number, channels: number): Promise<boole
   }
 }
 
+const FFMPEG_CORE_BASE_URL = "https://unpkg.com/@ffmpeg/core@0.12.9/dist/esm";
+let ffmpegPromise: Promise<{
+  writeFile: (path: string, data: Uint8Array | string) => Promise<unknown>;
+  readFile: (path: string, encoding?: string) => Promise<Uint8Array | string>;
+  exec: (args: string[], timeout?: number) => Promise<number>;
+  deleteFile: (path: string) => Promise<unknown>;
+}> | null = null;
+
+async function getFfmpeg() {
+  if (!ffmpegPromise) {
+    ffmpegPromise = (async () => {
+      const [{ FFmpeg }, { toBlobURL }] = await Promise.all([
+        import("@ffmpeg/ffmpeg"),
+        import("@ffmpeg/util"),
+      ]);
+      const ffmpeg = new FFmpeg();
+      await ffmpeg.load({
+        coreURL: await toBlobURL(`${FFMPEG_CORE_BASE_URL}/ffmpeg-core.js`, "text/javascript"),
+        wasmURL: await toBlobURL(`${FFMPEG_CORE_BASE_URL}/ffmpeg-core.wasm`, "application/wasm"),
+        workerURL: await toBlobURL(`${FFMPEG_CORE_BASE_URL}/ffmpeg-core.worker.js`, "text/javascript"),
+      });
+      return ffmpeg;
+    })();
+  }
+  return ffmpegPromise;
+}
+
+async function muxWebmWithAudio(videoBlob: Blob, audioBlob: Blob) {
+  const [{ fetchFile }, ffmpeg] = await Promise.all([
+    import("@ffmpeg/util"),
+    getFfmpeg(),
+  ]);
+
+  const runId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const videoIn = `input-${runId}.webm`;
+  const audioIn = `audio-${runId}.${audioBlob.type.includes("wav") ? "wav" : "mp3"}`;
+  const output = `output-${runId}.webm`;
+
+  await ffmpeg.writeFile(videoIn, await fetchFile(videoBlob));
+  await ffmpeg.writeFile(audioIn, await fetchFile(audioBlob));
+
+  try {
+    const code = await ffmpeg.exec([
+      "-i", videoIn,
+      "-i", audioIn,
+      "-map", "0:v:0",
+      "-map", "1:a:0",
+      "-c:v", "copy",
+      "-c:a", "libopus",
+      "-b:a", "128k",
+      "-shortest",
+      output,
+    ], 120_000);
+
+    if (code !== 0) throw new Error(`ffmpeg exited with code ${code}`);
+
+    const data = await ffmpeg.readFile(output);
+    const bytes = typeof data === "string" ? new TextEncoder().encode(data) : new Uint8Array(data);
+    return new Blob([bytes], { type: "video/webm" });
+  } finally {
+    await Promise.allSettled([
+      ffmpeg.deleteFile(videoIn),
+      ffmpeg.deleteFile(audioIn),
+      ffmpeg.deleteFile(output),
+    ]);
+  }
+}
+
 export function ImageDiagramExport({ canvasRef, fileName, disabled, audioBlob, audioDuration }: Props) {
   const [exporting, setExporting] = useState(false);
   const [aspect, setAspect] = useState<AspectKey>("16:9");
@@ -221,86 +289,27 @@ export function ImageDiagramExport({ canvasRef, fileName, disabled, audioBlob, a
         blob = new Blob([target.buffer], { type: "video/mp4" });
         ext = "mp4";
       } else {
-        // Deterministic MediaRecorder fallback: render every frame at a fixed
-        // export step so short reveal windows can't be skipped when rasterizing
-        // a complex SVG frame takes longer than 1/fps.
-        const stream = (canvas as HTMLCanvasElement).captureStream(fps) as MediaStream;
-        const videoTrack = stream.getVideoTracks()[0] as MediaStreamTrack & { requestFrame?: () => void };
+        const { default: WebMWriter } = await import("webm-writer");
+        const writer = new WebMWriter({ quality: 0.95, frameRate: fps });
 
-        let audioCtx: AudioContext | null = null;
-        let audioSource: AudioBufferSourceNode | null = null;
+        for (let f = 0; f < totalFrames; f++) {
+          await renderFrame(f);
+          writer.addFrame(canvas);
+          setProgress((f + 1) / totalFrames);
+        }
+
+        const silentBlob = await writer.complete();
         if (audioBlob) {
           try {
-            audioCtx = new AudioContext();
-            const ab = await audioBlob.arrayBuffer();
-            const decoded = await audioCtx.decodeAudioData(ab.slice(0));
-            const dest = audioCtx.createMediaStreamDestination();
-            audioSource = audioCtx.createBufferSource();
-            audioSource.buffer = decoded;
-            audioSource.connect(dest);
-            dest.stream.getAudioTracks().forEach((t) => stream.addTrack(t));
+            blob = await muxWebmWithAudio(silentBlob, audioBlob);
           } catch (e) {
-            console.error("Audio attach failed:", e);
-            toast.message("Couldn't attach narration audio — exporting video only");
+            console.error("Audio mux failed:", e);
+            toast.message("Exported video without audio because audio muxing failed");
+            blob = silentBlob;
           }
+        } else {
+          blob = silentBlob;
         }
-
-        const candidates = [
-          "video/webm;codecs=vp9,opus",
-          "video/webm;codecs=vp8,opus",
-          "video/webm",
-        ];
-        const mimeType =
-          candidates.find(
-            (m) => typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported(m)
-          ) ?? "video/webm";
-
-        const recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 6_000_000 });
-        const chunks: Blob[] = [];
-        recorder.ondataavailable = (e) => { if (e.data.size > 0) chunks.push(e.data); };
-        const stopped = new Promise<void>((resolve) => { recorder.onstop = () => resolve(); });
-
-        recorder.start(100);
-        const startTime = performance.now();
-        if (audioCtx && audioSource) {
-          if (audioCtx.state === "suspended") await audioCtx.resume();
-          audioSource.start();
-        }
-
-        const frameDelayMs = 1000 / fps;
-        for (let f = 0; f < totalFrames; f++) {
-          const seconds = Math.min(visualDuration, f / fps);
-          await handle.renderFrameToCanvas(ctx, {
-            width: outW,
-            height: outH,
-            seconds,
-            backgroundFill: "#fafafa",
-          });
-          videoTrack.requestFrame?.();
-          setProgress((f + 1) / totalFrames);
-
-          // Pace to wall clock: MediaRecorder captures real time, so sleep
-          // until the next frame's wall-clock target. If render was slower
-          // than the budget we proceed immediately rather than stretching
-          // the recording.
-          const nextTarget = startTime + (f + 1) * frameDelayMs;
-          const remaining = nextTarget - performance.now();
-          if (remaining > 0) {
-            await new Promise<void>((resolve) => setTimeout(resolve, remaining));
-          }
-        }
-
-        await new Promise<void>((resolve) => {
-          setTimeout(resolve, 120);
-        });
-
-        recorder.stop();
-        await stopped;
-        try { audioSource?.stop(); } catch {}
-        try { await audioCtx?.close(); } catch {}
-        setProgress(1);
-
-        blob = new Blob(chunks, { type: mimeType });
         ext = "webm";
       }
 
