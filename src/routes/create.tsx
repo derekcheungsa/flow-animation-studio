@@ -257,36 +257,54 @@ function CreatePage() {
               if (!imageResult || !script.trim()) return;
               setAligning(true);
               try {
-                const res = await alignScript({ data: { script, diagram: imageResult.diagram, wpm } });
+                // Run mapping + TTS in parallel — mapping doesn't need audio,
+                // and we want both for precise timing reconciliation.
+                const [res, tts] = await Promise.all([
+                  alignScript({ data: { script, diagram: imageResult.diagram, wpm } }),
+                  synthesize({
+                    data: {
+                      text: script,
+                      voiceId: voice.voiceId,
+                      modelId: voice.modelId,
+                      stability: voice.stability,
+                      similarityBoost: voice.similarityBoost,
+                      style: voice.style,
+                    },
+                  }),
+                ]);
                 if (!res.ok) { toast.error(res.error); return; }
 
-                // Generate narration audio
                 let nextTimeline = res.timeline;
                 let nextBlob: Blob | null = null;
                 let nextDuration: number | null = null;
                 let nextUrl: string | null = null;
 
-                const tts = await synthesize({
-                  data: {
-                    text: script,
-                    voiceId: voice.voiceId,
-                    modelId: voice.modelId,
-                    stability: voice.stability,
-                    similarityBoost: voice.similarityBoost,
-                    style: voice.style,
-                  },
-                });
                 if (tts.ok) {
                   const bin = Uint8Array.from(atob(tts.audioBase64), (c) => c.charCodeAt(0));
                   nextBlob = new Blob([bin], { type: tts.mimeType });
                   nextUrl = URL.createObjectURL(nextBlob);
-                  // Read real duration
                   nextDuration = await new Promise<number>((resolve) => {
                     const a = new Audio(nextUrl!);
                     a.addEventListener("loadedmetadata", () => resolve(a.duration || 0), { once: true });
                     a.addEventListener("error", () => resolve(0), { once: true });
                   });
-                  if (nextDuration && nextDuration > 0.5 && res.timeline.totalMs > 0) {
+
+                  // Preferred path: derive per-sentence timings from real
+                  // ElevenLabs char timestamps. Falls back to linear scale
+                  // if alignment is missing or doesn't match the script.
+                  const timings = buildSentenceTimings(script, tts.alignment);
+                  if (timings && timings.length === res.timeline.segments.length) {
+                    const last = timings[timings.length - 1];
+                    nextTimeline = {
+                      ...res.timeline,
+                      totalMs: Math.max(last.endMs, (nextDuration ?? 0) * 1000),
+                      segments: res.timeline.segments.map((s, i) => ({
+                        ...s,
+                        startMs: timings[i].startMs,
+                        endMs: timings[i].endMs,
+                      })),
+                    };
+                  } else if (nextDuration && nextDuration > 0.5 && res.timeline.totalMs > 0) {
                     const scale = (nextDuration * 1000) / res.timeline.totalMs;
                     nextTimeline = {
                       ...res.timeline,
