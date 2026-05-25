@@ -1,10 +1,11 @@
-import { useState, type DragEvent } from "react";
+import { useState, type DragEvent, type MouseEvent } from "react";
 import type { ImageDiagram, ScriptTimeline, ScriptRevealRef } from "@/lib/flowchart/image-diagram";
 
 interface Props {
-  scriptTimeline: ScriptTimeline;
+  scriptTimeline: ScriptTimeline | null;
   diagram: ImageDiagram;
   onMove: (revealKey: string, newSentenceIdx: number) => void;
+  onDelete: (revealKey: string) => void;
 }
 
 function labelForReveal(diagram: ImageDiagram, r: ScriptRevealRef): string {
@@ -18,7 +19,60 @@ function labelForReveal(diagram: ImageDiagram, r: ScriptRevealRef): string {
   return `${from} → ${to}`;
 }
 
-export function RevealAssignmentEditor({ scriptTimeline, diagram, onMove }: Props) {
+function Chip({
+  r,
+  diagram,
+  draggable,
+  dragging,
+  onDragStart,
+  onDragEnd,
+  onDelete,
+}: {
+  r: ScriptRevealRef;
+  diagram: ImageDiagram;
+  draggable: boolean;
+  dragging: boolean;
+  onDragStart?: (e: DragEvent) => void;
+  onDragEnd?: () => void;
+  onDelete: () => void;
+}) {
+  const handleDeleteClick = (e: MouseEvent) => {
+    e.stopPropagation();
+    e.preventDefault();
+    onDelete();
+  };
+  return (
+    <span
+      draggable={draggable}
+      onDragStart={onDragStart}
+      onDragEnd={onDragEnd}
+      title={draggable ? "Drag to another sentence" : undefined}
+      className={`inline-flex items-center gap-1 pl-2 pr-1 py-0.5 rounded-full border text-[11px] select-none ${
+        draggable ? "cursor-grab active:cursor-grabbing" : ""
+      } ${
+        dragging
+          ? "opacity-40 border-primary"
+          : r.kind === "edge"
+          ? "border-blue-300 bg-blue-50 text-blue-900 dark:border-blue-700 dark:bg-blue-950/40 dark:text-blue-100"
+          : "border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-100"
+      }`}
+    >
+      {draggable && <span className="opacity-60">⋮⋮</span>}
+      <span>{labelForReveal(diagram, r)}</span>
+      <button
+        type="button"
+        onMouseDown={(e) => e.stopPropagation()}
+        onClick={handleDeleteClick}
+        title="Delete from diagram"
+        className="ml-0.5 inline-flex h-4 w-4 items-center justify-center rounded-full hover:bg-foreground/10 leading-none text-[13px] text-current/60 hover:text-current"
+      >
+        ×
+      </button>
+    </span>
+  );
+}
+
+export function RevealAssignmentEditor({ scriptTimeline, diagram, onMove, onDelete }: Props) {
   const [dragKey, setDragKey] = useState<string | null>(null);
   const [dragFromIdx, setDragFromIdx] = useState<number | null>(null);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
@@ -28,7 +82,6 @@ export function RevealAssignmentEditor({ scriptTimeline, diagram, onMove }: Prop
     setDragKey(key);
     setDragFromIdx(fromIdx);
     e.dataTransfer.effectAllowed = "move";
-    // Firefox requires non-empty payload
     e.dataTransfer.setData("text/plain", key);
   };
   const onDragEnd = () => {
@@ -48,6 +101,8 @@ export function RevealAssignmentEditor({ scriptTimeline, diagram, onMove }: Prop
     onDragEnd();
   };
 
+  const hasTimeline = !!scriptTimeline && scriptTimeline.segments.length > 0;
+
   return (
     <div className="bg-card ring-1 ring-black/5 rounded-2xl">
       <button
@@ -56,61 +111,107 @@ export function RevealAssignmentEditor({ scriptTimeline, diagram, onMove }: Prop
         className="w-full px-4 py-3 flex items-center justify-between text-left"
       >
         <div>
-          <p className="text-sm font-semibold">Reveal sequence</p>
+          <p className="text-sm font-semibold">
+            {hasTimeline ? "Reveal sequence" : "Diagram elements"}
+          </p>
           <p className="text-xs text-muted-foreground">
-            Drag a chip to move it to a different sentence
+            {hasTimeline
+              ? "Drag a chip to move it · ✕ to delete"
+              : "Click ✕ to remove a node or edge from the animation"}
           </p>
         </div>
         <span className="text-xs text-muted-foreground">{open ? "Hide" : "Show"}</span>
       </button>
       {open && (
         <div className="px-4 pb-4 space-y-2">
-          {scriptTimeline.segments.map((seg, i) => {
-            const isHover = hoverIdx === i && dragFromIdx !== i;
-            return (
-              <div
-                key={i}
-                onDragOver={(e) => onDragOver(e, i)}
-                onDragLeave={() => hoverIdx === i && setHoverIdx(null)}
-                onDrop={(e) => onDrop(e, i)}
-                className={`rounded-md border px-3 py-2 text-xs transition-colors ${
-                  isHover ? "border-primary bg-primary/5" : "border-border bg-background"
-                }`}
-              >
-                <div className="flex gap-2">
-                  <span className="text-muted-foreground shrink-0 w-5">{i + 1}.</span>
-                  <p className="text-foreground leading-snug">{seg.text}</p>
-                </div>
-                {seg.reveal.length > 0 && (
-                  <div className="mt-2 flex flex-wrap gap-1.5 pl-7">
-                    {seg.reveal.map((r) => {
-                      const key = `${r.kind}:${r.id}`;
-                      const dragging = dragKey === key;
-                      return (
-                        <span
-                          key={key}
-                          draggable
-                          onDragStart={(e) => onDragStart(e, key, i)}
-                          onDragEnd={onDragEnd}
-                          title="Drag to another sentence"
-                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[11px] cursor-grab active:cursor-grabbing select-none ${
-                            dragging
-                              ? "opacity-40 border-primary"
-                              : r.kind === "edge"
-                              ? "border-blue-300 bg-blue-50 text-blue-900 dark:border-blue-700 dark:bg-blue-950/40 dark:text-blue-100"
-                              : "border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-100"
-                          }`}
-                        >
-                          <span className="opacity-60">⋮⋮</span>
-                          {labelForReveal(diagram, r)}
-                        </span>
-                      );
-                    })}
+          {hasTimeline
+            ? scriptTimeline!.segments.map((seg, i) => {
+                const isHover = hoverIdx === i && dragFromIdx !== i;
+                return (
+                  <div
+                    key={i}
+                    onDragOver={(e) => onDragOver(e, i)}
+                    onDragLeave={() => hoverIdx === i && setHoverIdx(null)}
+                    onDrop={(e) => onDrop(e, i)}
+                    className={`rounded-md border px-3 py-2 text-xs transition-colors ${
+                      isHover ? "border-primary bg-primary/5" : "border-border bg-background"
+                    }`}
+                  >
+                    <div className="flex gap-2">
+                      <span className="text-muted-foreground shrink-0 w-5">{i + 1}.</span>
+                      <p className="text-foreground leading-snug">{seg.text}</p>
+                    </div>
+                    {seg.reveal.length > 0 && (
+                      <div className="mt-2 flex flex-wrap gap-1.5 pl-7">
+                        {seg.reveal.map((r) => {
+                          const key = `${r.kind}:${r.id}`;
+                          return (
+                            <Chip
+                              key={key}
+                              r={r}
+                              diagram={diagram}
+                              draggable
+                              dragging={dragKey === key}
+                              onDragStart={(e) => onDragStart(e, key, i)}
+                              onDragEnd={onDragEnd}
+                              onDelete={() => onDelete(key)}
+                            />
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            : (
+              <>
+                {diagram.nodes.length > 0 && (
+                  <div className="rounded-md border border-border bg-background px-3 py-2">
+                    <p className="text-[11px] uppercase tracking-wide text-muted-foreground mb-1.5">Nodes</p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {diagram.nodes.map((n) => {
+                        const r: ScriptRevealRef = { kind: "node", id: n.id };
+                        const key = `node:${n.id}`;
+                        return (
+                          <Chip
+                            key={key}
+                            r={r}
+                            diagram={diagram}
+                            draggable={false}
+                            dragging={false}
+                            onDelete={() => onDelete(key)}
+                          />
+                        );
+                      })}
+                    </div>
                   </div>
                 )}
-              </div>
-            );
-          })}
+                {diagram.edges.length > 0 && (
+                  <div className="rounded-md border border-border bg-background px-3 py-2">
+                    <p className="text-[11px] uppercase tracking-wide text-muted-foreground mb-1.5">Edges</p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {diagram.edges.map((e) => {
+                        const r: ScriptRevealRef = { kind: "edge", id: e.id };
+                        const key = `edge:${e.id}`;
+                        return (
+                          <Chip
+                            key={key}
+                            r={r}
+                            diagram={diagram}
+                            draggable={false}
+                            dragging={false}
+                            onDelete={() => onDelete(key)}
+                          />
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+                {diagram.nodes.length === 0 && diagram.edges.length === 0 && (
+                  <p className="text-xs text-muted-foreground px-1">No elements left in the diagram.</p>
+                )}
+              </>
+            )}
         </div>
       )}
     </div>

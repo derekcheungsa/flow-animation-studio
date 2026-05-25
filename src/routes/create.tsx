@@ -337,7 +337,7 @@ function CreatePage() {
               }
             }}
           />
-          {imageResult && scriptTimeline && (
+          {imageResult && (
             <RevealAssignmentEditor
               scriptTimeline={scriptTimeline}
               diagram={imageResult.diagram}
@@ -362,6 +362,48 @@ function CreatePage() {
                 setScriptTimeline({ ...scriptTimeline, segments: nextSegments });
                 setAnimKey((k) => k + 1);
                 setRevealOverrides((prev) => ({ ...prev, [revealKey]: target.text }));
+              }}
+              onDelete={(revealKey) => {
+                if (!imageResult) return;
+                const colon = revealKey.indexOf(":");
+                if (colon < 0) return;
+                const kind = revealKey.slice(0, colon) as "node" | "edge";
+                const id = revealKey.slice(colon + 1);
+                // Compute removed ids: the target itself + (if node) any edges
+                // touching it. Cascade keeps the diagram referentially consistent.
+                const removed = new Set<string>([`${kind}:${id}`]);
+                const diagram = imageResult.diagram;
+                let nextEdges = diagram.edges;
+                let nextNodes = diagram.nodes;
+                if (kind === "node") {
+                  nextNodes = diagram.nodes.filter((n) => n.id !== id);
+                  nextEdges = diagram.edges.filter((e) => {
+                    if (e.from === id || e.to === id) {
+                      removed.add(`edge:${e.id}`);
+                      return false;
+                    }
+                    return true;
+                  });
+                } else {
+                  nextEdges = diagram.edges.filter((e) => e.id !== id);
+                }
+                setImageResult({
+                  ...imageResult,
+                  diagram: { ...diagram, nodes: nextNodes, edges: nextEdges },
+                });
+                if (scriptTimeline) {
+                  const nextSegments = scriptTimeline.segments.map((seg) => ({
+                    ...seg,
+                    reveal: seg.reveal.filter((r) => !removed.has(`${r.kind}:${r.id}`)),
+                  }));
+                  setScriptTimeline({ ...scriptTimeline, segments: nextSegments });
+                }
+                setRevealOverrides((prev) => {
+                  const next = { ...prev };
+                  for (const key of removed) delete next[key];
+                  return next;
+                });
+                setAnimKey((k) => k + 1);
               }}
             />
           )}
