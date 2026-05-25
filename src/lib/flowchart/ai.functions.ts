@@ -84,7 +84,7 @@ const TOOLS = [
 ];
 
 const OR_URL = "https://openrouter.ai/api/v1/chat/completions";
-const OR_MODEL = "google/gemini-2.5-flash";
+const OR_MODEL = "google/gemini-3.5-flash";
 
 function fetchWithTimeout(url: string, init: RequestInit, ms = 30_000): Promise<Response> {
   const ctrl = new AbortController();
