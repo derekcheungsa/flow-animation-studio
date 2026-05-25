@@ -1,12 +1,13 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
+import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
 import { SiteHeader } from "@/components/SiteHeader";
 import { FlowchartCanvas } from "@/components/FlowchartCanvas";
-import { supabase } from "@/integrations/supabase/client";
+import { listProjects, deleteProject } from "@/lib/flowchart/projects.functions";
 import type { Flowchart } from "@/lib/flowchart/types";
 
-export const Route = createFileRoute("/_authenticated/projects")({
+export const Route = createFileRoute("/projects")({
   component: ProjectsPage,
   head: () => ({ meta: [{ title: "My projects — Kinetic" }] }),
 });
@@ -15,24 +16,29 @@ interface Row { id: string; name: string; chart_json: Flowchart; updated_at: str
 
 function ProjectsPage() {
   const [rows, setRows] = useState<Row[] | null>(null);
+  const list = useServerFn(listProjects);
+  const remove = useServerFn(deleteProject);
 
   async function load() {
-    const { data, error } = await supabase
-      .from("projects")
-      .select("id, name, chart_json, updated_at")
-      .order("updated_at", { ascending: false });
-    if (error) { toast.error(error.message); return; }
-    setRows((data ?? []) as unknown as Row[]);
+    try {
+      const { projects } = await list();
+      setRows(projects as unknown as Row[]);
+    } catch (e) {
+      toast.error((e as Error).message);
+    }
   }
 
   useEffect(() => { load(); }, []);
 
-  async function remove(id: string) {
+  async function handleDelete(id: string) {
     if (!confirm("Delete this flowchart?")) return;
-    const { error } = await supabase.from("projects").delete().eq("id", id);
-    if (error) { toast.error(error.message); return; }
-    toast.success("Deleted");
-    load();
+    try {
+      await remove({ data: { id } });
+      toast.success("Deleted");
+      load();
+    } catch (e) {
+      toast.error((e as Error).message);
+    }
   }
 
   return (
@@ -59,7 +65,7 @@ function ProjectsPage() {
                 </Link>
                 <div className="flex items-center justify-between">
                   <Link to="/create" search={{ id: p.id }} className="text-sm font-medium hover:underline truncate">{p.name}</Link>
-                  <button onClick={() => remove(p.id)} className="text-xs text-muted-foreground hover:text-destructive">Delete</button>
+                  <button onClick={() => handleDelete(p.id)} className="text-xs text-muted-foreground hover:text-destructive">Delete</button>
                 </div>
               </div>
             ))}

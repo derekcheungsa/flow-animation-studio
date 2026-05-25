@@ -83,10 +83,28 @@ const TOOLS = [
   },
 ];
 
+const OR_URL = "https://openrouter.ai/api/v1/chat/completions";
+const OR_MODEL = "google/gemini-3.5-flash";
+
+function fetchWithTimeout(url: string, init: RequestInit, ms = 30_000): Promise<Response> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), ms);
+  return fetch(url, { ...init, signal: ctrl.signal }).finally(() => clearTimeout(timer));
+}
+
+function orHeaders(apiKey: string) {
+  return {
+    Authorization: `Bearer ${apiKey}`,
+    "Content-Type": "application/json",
+    "HTTP-Referer": "https://kinetic-production-bfe8.up.railway.app",
+    "X-Title": "Kinetic",
+  };
+}
+
 export const generateFlowchart = createServerFn({ method: "POST" })
   .inputValidator((input: { prompt: string; currentChart?: Flowchart | null }) => input)
   .handler(async ({ data }) => {
-    const apiKey = process.env.LOVABLE_API_KEY;
+    const apiKey = process.env.OPENROUTER_API_KEY;
     if (!apiKey) {
       return { ok: false as const, error: "AI is not configured." };
     }
@@ -96,14 +114,11 @@ export const generateFlowchart = createServerFn({ method: "POST" })
       : `Create a flowchart for:\n${data.prompt}`;
 
     try {
-      const res = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
+      const res = await fetchWithTimeout(OR_URL, {
         method: "POST",
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          "Content-Type": "application/json",
-        },
+        headers: orHeaders(apiKey),
         body: JSON.stringify({
-          model: "google/gemini-3-flash-preview",
+          model: OR_MODEL,
           messages: [
             { role: "system", content: SYSTEM },
             { role: "user", content: userMsg },
@@ -114,10 +129,9 @@ export const generateFlowchart = createServerFn({ method: "POST" })
       });
 
       if (res.status === 429) return { ok: false as const, error: "Rate limit hit — try again in a moment." };
-      if (res.status === 402) return { ok: false as const, error: "AI credits exhausted. Add credits in Settings → Workspace → Usage." };
       if (!res.ok) {
         const text = await res.text();
-        console.error("AI gateway error", res.status, text);
+        console.error("AI error", res.status, text);
         return { ok: false as const, error: "Generation failed. Try again." };
       }
 
@@ -138,7 +152,8 @@ export const generateFlowchart = createServerFn({ method: "POST" })
         }
       }
       return { ok: true as const, chart: parsed.data as Flowchart };
-    } catch (err) {
+    } catch (err: unknown) {
+      if (err instanceof Error && err.name === "AbortError") return { ok: false as const, error: "Request timed out. Try again." };
       console.error("generateFlowchart error", err);
       return { ok: false as const, error: "Network error. Try again." };
     }
@@ -278,18 +293,15 @@ export const extractFlowchartFromImage = createServerFn({ method: "POST" })
     return input;
   })
   .handler(async ({ data }) => {
-    const apiKey = process.env.LOVABLE_API_KEY;
+    const apiKey = process.env.OPENROUTER_API_KEY;
     if (!apiKey) return { ok: false as const, error: "AI is not configured." };
 
     try {
-      const res = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
+      const res = await fetchWithTimeout(OR_URL, {
         method: "POST",
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          "Content-Type": "application/json",
-        },
+        headers: orHeaders(apiKey),
         body: JSON.stringify({
-          model: "google/gemini-3.5-flash",
+          model: OR_MODEL,
           messages: [
             { role: "system", content: VISION_SYSTEM },
             {
@@ -306,7 +318,6 @@ export const extractFlowchartFromImage = createServerFn({ method: "POST" })
       });
 
       if (res.status === 429) return { ok: false as const, error: "Rate limit hit — try again in a moment." };
-      if (res.status === 402) return { ok: false as const, error: "AI credits exhausted. Add credits in Settings → Workspace → Usage." };
       if (!res.ok) {
         const text = await res.text();
         console.error("AI vision error", res.status, text);
@@ -347,18 +358,19 @@ export const extractFlowchartFromImage = createServerFn({ method: "POST" })
           diagram: { ...parsed.data, nodes, edges },
         },
       };
-    } catch (err) {
+    } catch (err: unknown) {
+      if (err instanceof Error && err.name === "AbortError") return { ok: false as const, error: "Request timed out. Try again." };
       console.error("extractFlowchartFromImage error", err);
       return { ok: false as const, error: "Network error. Try again." };
     }
   });
 
 async function extractDiagramFromDataUrl(apiKey: string, imageDataUrl: string) {
-  const res = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
+  const res = await fetchWithTimeout(OR_URL, {
     method: "POST",
-    headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+    headers: orHeaders(apiKey),
     body: JSON.stringify({
-      model: "google/gemini-3.5-flash",
+      model: OR_MODEL,
       messages: [
         { role: "system", content: VISION_SYSTEM },
         {
@@ -408,56 +420,10 @@ export const editImageDiagram = createServerFn({ method: "POST" })
     }
     return input;
   })
-  .handler(async ({ data }) => {
-    const apiKey = process.env.LOVABLE_API_KEY;
-    if (!apiKey) return { ok: false as const, error: "AI is not configured." };
-
-    try {
-      // Step 1: regenerate the image using Nano Banana image editing.
-      const editRes = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
-        method: "POST",
-        headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-        body: JSON.stringify({
-          model: "google/gemini-2.5-flash-image",
-          messages: [
-            {
-              role: "user",
-              content: [
-                { type: "text", text: `${IMAGE_EDIT_INSTRUCTION}\n\nInstruction: ${data.prompt}` },
-                { type: "image_url", image_url: { url: data.imageDataUrl } },
-              ],
-            },
-          ],
-          modalities: ["image", "text"],
-        }),
-      });
-      if (editRes.status === 429) return { ok: false as const, error: "Rate limit hit — try again in a moment." };
-      if (editRes.status === 402) return { ok: false as const, error: "AI credits exhausted. Add credits in Settings → Workspace → Usage." };
-      if (!editRes.ok) {
-        const text = await editRes.text();
-        console.error("image edit error", editRes.status, text);
-        return { ok: false as const, error: "Image edit failed. Try again." };
-      }
-      const editBody = await editRes.json();
-      const newImageUrl: string | undefined =
-        editBody?.choices?.[0]?.message?.images?.[0]?.image_url?.url;
-      if (!newImageUrl?.startsWith("data:image/")) {
-        return { ok: false as const, error: "AI didn't return a new image." };
-      }
-
-      // Step 2: re-extract the diagram geometry from the new image.
-      const ext = await extractDiagramFromDataUrl(apiKey, newImageUrl);
-      if (!ext.ok) {
-        if (ext.status === 429) return { ok: false as const, error: "Rate limit hit — try again." };
-        if (ext.status === 402) return { ok: false as const, error: "AI credits exhausted." };
-        return { ok: false as const, error: "Couldn't re-read the edited diagram." };
-      }
-
-      return { ok: true as const, result: { imageDataUrl: newImageUrl, diagram: ext.diagram } };
-    } catch (err) {
-      console.error("editImageDiagram error", err);
-      return { ok: false as const, error: "Network error. Try again." };
-    }
+  .handler(async () => {
+    // Image generation (editing) requires a model that outputs images.
+    // OpenRouter does not currently support image output — this feature is unavailable.
+    return { ok: false as const, error: "Image editing is not supported with the current AI provider." };
   });
 
 const ALIGN_SYSTEM = `You map a narrator's spoken script onto a diagram's nodes and edges.
@@ -551,7 +517,7 @@ export const alignScriptToDiagram = createServerFn({ method: "POST" })
     return input;
   })
   .handler(async ({ data }) => {
-    const apiKey = process.env.LOVABLE_API_KEY;
+    const apiKey = process.env.OPENROUTER_API_KEY;
     if (!apiKey) return { ok: false as const, error: "AI is not configured." };
 
     const wpm = Math.max(60, Math.min(300, data.wpm ?? 160));
@@ -573,11 +539,11 @@ export const alignScriptToDiagram = createServerFn({ method: "POST" })
     const userMsg = `NODES:\n${nodesSummary}\n\nEDGES:\n${edgesSummary}\n\nSENTENCES (in order):\n${numberedSentences}`;
 
     try {
-      const res = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
+      const res = await fetchWithTimeout(OR_URL, {
         method: "POST",
-        headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+        headers: orHeaders(apiKey),
         body: JSON.stringify({
-          model: "google/gemini-3.1-pro-preview",
+          model: OR_MODEL,
           messages: [
             { role: "system", content: ALIGN_SYSTEM },
             { role: "user", content: userMsg },
@@ -585,9 +551,8 @@ export const alignScriptToDiagram = createServerFn({ method: "POST" })
           tools: ALIGN_TOOLS,
           tool_choice: { type: "function", function: { name: "emit_alignment" } },
         }),
-      });
+      }, 60_000);
       if (res.status === 429) return { ok: false as const, error: "Rate limit hit — try again." };
-      if (res.status === 402) return { ok: false as const, error: "AI credits exhausted." };
       if (!res.ok) {
         const text = await res.text();
         console.error("alignScript error", res.status, text);
@@ -679,7 +644,8 @@ export const alignScriptToDiagram = createServerFn({ method: "POST" })
 
       const timeline: ScriptTimeline = { wpm, totalMs: cursor, segments };
       return { ok: true as const, timeline };
-    } catch (err) {
+    } catch (err: unknown) {
+      if (err instanceof Error && err.name === "AbortError") return { ok: false as const, error: "Alignment timed out. Try again." };
       console.error("alignScriptToDiagram error", err);
       return { ok: false as const, error: "Network error. Try again." };
     }

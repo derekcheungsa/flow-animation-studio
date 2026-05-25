@@ -1,4 +1,4 @@
-import { createFileRoute, Link, useNavigate, useSearch } from "@tanstack/react-router";
+import { createFileRoute, useSearch } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { toast } from "sonner";
@@ -17,8 +17,7 @@ import type { ImageExtractResult, ScriptTimeline } from "@/lib/flowchart/image-d
 import { generateFlowchart, editImageDiagram, alignScriptToDiagram } from "@/lib/flowchart/ai.functions";
 import { synthesizeNarration } from "@/lib/flowchart/tts.functions";
 import { buildSentenceTimings } from "@/lib/flowchart/sentence-timings";
-import { saveProject } from "@/lib/flowchart/projects.functions";
-import { supabase } from "@/integrations/supabase/client";
+import { saveProject, getProject } from "@/lib/flowchart/projects.functions";
 import { DEFAULT_SETTINGS, type VoiceSettings } from "@/types/voiceover";
 import { VoiceSettingsPanel } from "@/components/VoiceSettingsPanel";
 
@@ -37,12 +36,12 @@ export const Route = createFileRoute("/create")({
 
 function CreatePage() {
   const search = useSearch({ from: "/create" });
-  const navigate = useNavigate();
   const generate = useServerFn(generateFlowchart);
   const editImage = useServerFn(editImageDiagram);
   const alignScript = useServerFn(alignScriptToDiagram);
   const synthesize = useServerFn(synthesizeNarration);
   const save = useServerFn(saveProject);
+  const load = useServerFn(getProject);
 
   const [chart, setChart] = useState<Flowchart | null>(null);
   const [imageResult, setImageResult] = useState<ImageExtractResult | null>(null);
@@ -51,7 +50,6 @@ function CreatePage() {
   const [loading, setLoading] = useState(false);
   const [name, setName] = useState("Untitled flowchart");
   const [projectId, setProjectId] = useState<string | undefined>(search.id);
-  const [authed, setAuthed] = useState(false);
   const [script, setScript] = useState("");
   const [wpm, setWpm] = useState(160);
   const [scriptTimeline, setScriptTimeline] = useState<ScriptTimeline | null>(null);
@@ -62,13 +60,6 @@ function CreatePage() {
   const [audioBlob, setAudioBlob] = useState<Blob | null>(null);
   const [audioDuration, setAudioDuration] = useState<number | null>(null);
   const imageCanvasRef = useRef<AnimatedImageCanvasHandle | null>(null);
-
-
-  useEffect(() => {
-    supabase.auth.getSession().then(({ data }) => setAuthed(!!data.session));
-    const { data: sub } = supabase.auth.onAuthStateChange((_e, s) => setAuthed(!!s));
-    return () => sub.subscription.unsubscribe();
-  }, []);
 
   // Load template if provided
   useEffect(() => {
@@ -84,15 +75,14 @@ function CreatePage() {
 
   // Load saved project
   useEffect(() => {
-    if (!search.id || !authed) return;
-    supabase.from("projects").select("name, chart_json").eq("id", search.id).single().then(({ data, error }) => {
-      if (error) { toast.error("Couldn't load project"); return; }
+    if (!search.id) return;
+    load({ data: { id: search.id } }).then((data) => {
       setName(data.name);
-      setChart(data.chart_json as unknown as Flowchart);
+      setChart(data.chart);
       setAnimKey((k) => k + 1);
       setProjectId(search.id);
-    });
-  }, [search.id, authed]);
+    }).catch(() => toast.error("Couldn't load project"));
+  }, [search.id]);
 
   // Initial prompt from landing
   useEffect(() => {
@@ -153,7 +143,6 @@ function CreatePage() {
   }
 
   async function handleSave() {
-    if (!authed) { toast.info("Sign in to save your flowchart."); navigate({ to: "/login", search: { redirect: "/create" } }); return; }
     if (!chart) return;
     try {
       const res = await save({ data: { id: projectId, name, chart } });

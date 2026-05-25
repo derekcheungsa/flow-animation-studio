@@ -9,9 +9,9 @@ export function renderFrame(
   ctx: CanvasRenderingContext2D,
   laid: LaidOutChart,
   t: number,
-  opts: { width: number; height: number; bg?: string; fg?: string }
+  opts: { width: number; height: number; bg?: string; fg?: string; noShadow?: boolean }
 ) {
-  const { width, height, bg = "#fafafa", fg = "#111" } = opts;
+  const { width, height, bg = "#fafafa", fg = "#111", noShadow = false } = opts;
   ctx.save();
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, width, height);
@@ -98,10 +98,12 @@ export function renderFrame(
     ctx.fillStyle = "#fff";
     ctx.strokeStyle = "#e5e5e5";
     ctx.lineWidth = 1;
-    // shadow
-    ctx.shadowColor = "rgba(0,0,0,0.05)";
-    ctx.shadowBlur = 8;
-    ctx.shadowOffsetY = 2;
+    // shadow (skipped during export — too expensive at high resolution)
+    if (!noShadow) {
+      ctx.shadowColor = "rgba(0,0,0,0.05)";
+      ctx.shadowBlur = 8;
+      ctx.shadowOffsetY = 2;
+    }
 
     if (isDecision) {
       const mx = n.w / 2, my = n.h / 2;
