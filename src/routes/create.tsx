@@ -272,11 +272,14 @@ function CreatePage() {
                   const bin = Uint8Array.from(atob(tts.audioBase64), (c) => c.charCodeAt(0));
                   nextBlob = new Blob([bin], { type: tts.mimeType });
                   nextUrl = URL.createObjectURL(nextBlob);
-                  nextDuration = await new Promise<number>((resolve) => {
-                    const a = new Audio(nextUrl!);
-                    a.addEventListener("loadedmetadata", () => resolve(a.duration || 0), { once: true });
-                    a.addEventListener("error", () => resolve(0), { once: true });
-                  });
+                  nextDuration = await Promise.race([
+                    new Promise<number>((resolve) => {
+                      const a = new Audio(nextUrl!);
+                      a.addEventListener("loadedmetadata", () => resolve(a.duration || 0), { once: true });
+                      a.addEventListener("error", () => resolve(0), { once: true });
+                    }),
+                    new Promise<number>((resolve) => setTimeout(() => resolve(0), 5_000)),
+                  ]);
 
                   // Preferred path: derive per-sentence timings from real
                   // ElevenLabs char timestamps. Falls back to linear scale
