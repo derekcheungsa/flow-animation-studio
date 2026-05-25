@@ -330,6 +330,18 @@ function CreatePage() {
                 setAudioDuration(nextDuration);
                 setScriptTimeline(nextTimeline);
                 setAlignedScript(script);
+                // Snapshot every current placement as an override so the next
+                // Re-align preserves the user's full arrangement instead of
+                // letting the AI re-decide untouched elements. Overrides for
+                // elements whose sentence text no longer exists (after script
+                // edits) will silently drop on the server side.
+                const snapshotOverrides: Record<string, string> = {};
+                for (const seg of nextTimeline.segments) {
+                  for (const r of seg.reveal) {
+                    snapshotOverrides[`${r.kind}:${r.id}`] = seg.text;
+                  }
+                }
+                setRevealOverrides(snapshotOverrides);
                 setAnimKey((k) => k + 1);
                 toast.success(`Aligned ${nextTimeline.segments.length} segments${nextBlob ? " · audio ready" : ""}`);
               } finally {
