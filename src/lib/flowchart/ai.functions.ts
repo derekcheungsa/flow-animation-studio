@@ -84,7 +84,7 @@ const TOOLS = [
 ];
 
 const OR_URL = "https://openrouter.ai/api/v1/chat/completions";
-const OR_MODEL = "google/gemini-3.5-flash";
+const OR_MODEL = "google/gemini-2.5-flash";
 
 function fetchWithTimeout(url: string, init: RequestInit, ms = 30_000): Promise<Response> {
   const ctrl = new AbortController();
@@ -606,12 +606,46 @@ export const alignScriptToDiagram = createServerFn({ method: "POST" })
         return [nodeById.get(e.from)?.label, nodeById.get(e.to)?.label];
       }
 
-      // Reassignment pass: if the AI assigned a reveal to a sentence with no
-      // token overlap, but another sentence DOES contain the label, move it
-      // to the earliest such sentence. Otherwise keep the AI's assignment.
+      // Strong literal match: every meaningful token of the label appears as a
+      // substring in the sentence (so "init" matches "initialize", "storage"
+      // matches "storage system"). For edges we accept a strong match on
+      // EITHER endpoint label.
+      function findStrongLiteralMatch(labels: (string | undefined)[]): number {
+        for (let i = 0; i < sentences.length; i++) {
+          const sentLower = sentences[i].toLowerCase();
+          for (const lab of labels) {
+            const lTokens = tokens(lab);
+            if (lTokens.length === 0) continue;
+            if (lTokens.every((t) => sentLower.includes(t))) return i;
+          }
+        }
+        return -1;
+      }
+
       const reassigned = new Map<number, { kind: "node" | "edge"; id: string }[]>();
       const placedIds = new Set<string>();
-      // Process in original sentence order so "first occurrence" wins.
+
+      // First pass: place any id with a STRONG literal match at the earliest
+      // sentence that contains all label tokens. This trumps the AI when the
+      // narrator clearly names the thing, which is where the AI tends to
+      // mis-assign (matching on a single coincidental token).
+      const allIds: Array<{ kind: "node" | "edge"; id: string }> = [
+        ...data.diagram.nodes.map((n) => ({ kind: "node" as const, id: n.id })),
+        ...data.diagram.edges.map((e) => ({ kind: "edge" as const, id: e.id })),
+      ];
+      for (const r of allIds) {
+        const strongIdx = findStrongLiteralMatch(labelsFor(r));
+        if (strongIdx >= 0) {
+          const arr = reassigned.get(strongIdx) ?? [];
+          arr.push(r);
+          reassigned.set(strongIdx, arr);
+          placedIds.add(`${r.kind}:${r.id}`);
+        }
+      }
+
+      // Second pass: fall back to the AI's assignment for ids without a
+      // strong literal match. If the AI's chosen sentence has no token
+      // overlap at all, hop to the earliest sentence with weak overlap.
       for (let i = 0; i < sentences.length; i++) {
         const raw = byIndex.get(i) ?? [];
         for (const r of raw) {
