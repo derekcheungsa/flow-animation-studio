@@ -581,13 +581,31 @@ export const alignScriptToDiagram = createServerFn({ method: "POST" })
         "do","does","did","done","can","could","will","would","should","may","might","must","have","has","had",
         "node","step","process","start","end","box","arrow","edge","flow","diagram","next","previous","first","last","new","old",
       ]);
+      // Tiny English stemmer — collapses common verb forms / plurals to a
+      // shared base so "saves", "saving", "saved" all match label "Save".
+      // Applied to both sentence words and label tokens, so set membership
+      // works after a single pass on each side.
+      function simpleStem(w: string): string {
+        if (w.length <= 3) return w;
+        let stem = w;
+        if (stem.endsWith("ies") && stem.length > 4) stem = stem.slice(0, -3) + "y";
+        else if (stem.endsWith("ing") && stem.length > 5) stem = stem.slice(0, -3);
+        else if (stem.endsWith("ed") && stem.length > 4) stem = stem.slice(0, -2);
+        else if (stem.endsWith("es") && stem.length > 4) stem = stem.slice(0, -2);
+        else if (stem.endsWith("s") && stem.length > 3 && !stem.endsWith("ss")) stem = stem.slice(0, -1);
+        // Drop a trailing "e" left over after stripping (or on the bare verb)
+        // so "save"→"sav" and "saving"→"sav" both reach the same key.
+        if (stem.endsWith("e") && stem.length > 3) stem = stem.slice(0, -1);
+        return stem;
+      }
       function tokens(s: string | undefined | null): string[] {
         if (!s) return [];
         return s
           .toLowerCase()
           .replace(/[^a-z0-9\s]/g, " ")
           .split(/\s+/)
-          .filter((w) => w.length >= 3 && !STOPWORDS.has(w));
+          .filter((w) => w.length >= 3 && !STOPWORDS.has(w))
+          .map(simpleStem);
       }
       function sentenceHasOverlap(sentence: string, labels: (string | undefined)[]): boolean {
         const sTokens = new Set(tokens(sentence));
@@ -606,41 +624,94 @@ export const alignScriptToDiagram = createServerFn({ method: "POST" })
         return [nodeById.get(e.from)?.label, nodeById.get(e.to)?.label];
       }
 
-      // Strong literal match: every meaningful token of the label appears as a
-      // substring in the sentence (so "init" matches "initialize", "storage"
-      // matches "storage system"). For edges we accept a strong match on
-      // EITHER endpoint label.
-      function findStrongLiteralMatch(labels: (string | undefined)[]): number {
+      // Pre-tokenize every sentence once — used by bestSentenceForLabels below.
+      const sentenceTokenSets = sentences.map((s) => new Set(tokens(s)));
+
+      // For each sentence, count how many of the label's stemmed tokens appear
+      // in the sentence's stemmed token set. Edges have two labels; take the
+      // best match across them. Return the sentence with the highest
+      // matched/total ratio, breaking ties in favor of the AI's pick (when
+      // it's in the top group) and otherwise by earliest sentence.
+      function bestSentenceForLabels(
+        labels: (string | undefined)[],
+        aiPick: number,
+      ): { idx: number; matched: number; total: number; isMultiToken: boolean; appearances: number } | null {
+        const cands: { idx: number; matched: number; total: number }[] = [];
+
         for (let i = 0; i < sentences.length; i++) {
-          const sentLower = sentences[i].toLowerCase();
+          const sentSet = sentenceTokenSets[i];
+          if (sentSet.size === 0) continue;
+          let bestMatched = 0;
+          let bestTotal = 0;
           for (const lab of labels) {
             const lTokens = tokens(lab);
             if (lTokens.length === 0) continue;
-            if (lTokens.every((t) => sentLower.includes(t))) return i;
+            let matched = 0;
+            for (const t of lTokens) if (sentSet.has(t)) matched++;
+            const ratio = matched / lTokens.length;
+            const bestRatio = bestTotal === 0 ? 0 : bestMatched / bestTotal;
+            if (ratio > bestRatio || (ratio === bestRatio && matched > bestMatched)) {
+              bestMatched = matched;
+              bestTotal = lTokens.length;
+            }
           }
+          if (bestMatched > 0) cands.push({ idx: i, matched: bestMatched, total: bestTotal });
         }
-        return -1;
+
+        if (cands.length === 0) return null;
+
+        // Pick the highest ratio; ties broken by AI's pick if it's in the top,
+        // else by earliest sentence.
+        cands.sort((a, b) => {
+          const ra = a.matched / a.total;
+          const rb = b.matched / b.total;
+          if (rb !== ra) return rb - ra;
+          return a.idx - b.idx;
+        });
+        const topRatio = cands[0].matched / cands[0].total;
+        const top = cands.filter((c) => c.matched / c.total === topRatio);
+        const aiInTop = top.find((c) => c.idx === aiPick);
+        const winner = aiInTop ?? top[0];
+
+        // "Multi-token" means at least one label has >= 2 meaningful tokens
+        // after filtering+stemming. Single-token labels need the uniqueness
+        // safeguard (their token must appear in exactly one sentence).
+        const isMultiToken = labels.some((l) => tokens(l).length >= 2);
+        return { ...winner, isMultiToken, appearances: cands.length };
+      }
+
+      // Map every id to the sentence the AI placed it in (if any), so the
+      // scored matcher can respect the AI's vote on ties.
+      const aiPickById = new Map<string, number>();
+      for (const [sentIdx, reveals] of byIndex) {
+        for (const r of reveals) aiPickById.set(`${r.kind}:${r.id}`, sentIdx);
       }
 
       const reassigned = new Map<number, { kind: "node" | "edge"; id: string }[]>();
       const placedIds = new Set<string>();
 
-      // First pass: place any id with a STRONG literal match at the earliest
-      // sentence that contains all label tokens. This trumps the AI when the
-      // narrator clearly names the thing, which is where the AI tends to
-      // mis-assign (matching on a single coincidental token).
+      // First pass: scored literal matching. Accept the override when there's
+      // enough evidence. Multi-token labels need ratio >= 0.5 OR >= 2 tokens
+      // matched. Single-token labels require uniqueness (the token appears
+      // in exactly one sentence) — protects short generic tokens like "init"
+      // from matching coincidental words like "initially".
       const allIds: Array<{ kind: "node" | "edge"; id: string }> = [
         ...data.diagram.nodes.map((n) => ({ kind: "node" as const, id: n.id })),
         ...data.diagram.edges.map((e) => ({ kind: "edge" as const, id: e.id })),
       ];
       for (const r of allIds) {
-        const strongIdx = findStrongLiteralMatch(labelsFor(r));
-        if (strongIdx >= 0) {
-          const arr = reassigned.get(strongIdx) ?? [];
-          arr.push(r);
-          reassigned.set(strongIdx, arr);
-          placedIds.add(`${r.kind}:${r.id}`);
-        }
+        const key = `${r.kind}:${r.id}`;
+        const aiPick = aiPickById.get(key) ?? 0;
+        const best = bestSentenceForLabels(labelsFor(r), aiPick);
+        if (!best) continue;
+        const accept = best.isMultiToken
+          ? best.matched / best.total >= 0.5 || best.matched >= 2
+          : best.appearances === 1; // single-token uniqueness safeguard
+        if (!accept) continue;
+        const arr = reassigned.get(best.idx) ?? [];
+        arr.push(r);
+        reassigned.set(best.idx, arr);
+        placedIds.add(key);
       }
 
       // Second pass: fall back to the AI's assignment for ids without a
