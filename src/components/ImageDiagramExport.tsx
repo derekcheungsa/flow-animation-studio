@@ -59,7 +59,12 @@ export function ImageDiagramExport({ canvasRef, fileName, disabled, audioBlob, a
 
       const audioBase64 = audioBlob ? await blobToBase64(audioBlob) : null;
       const fps = 24;
-      const holdMs = audioBlob ? 0 : 1200;
+      // Always add tail padding so the video is longer than the audio.
+      // ElevenLabs adds room-tone after the last character timestamp, so FFmpeg
+      // decodes slightly more audio than the browser measured. Without padding
+      // -shortest would cut the video at the (shorter) video stream, truncating
+      // the last few seconds of audio. 2 s of padding is enough headroom.
+      const holdMs = 2000;
 
       const res = await fetch("/api/export-image-video", {
         method: "POST",

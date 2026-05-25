@@ -354,10 +354,14 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
     function frame(now: number) {
       if (cancelled || pausedRef.current) return;
       const a = audioElRef.current;
-      // When narration audio is loaded, drive visuals from audio time so the
-      // animation stays locked to the voiceover (no drift / lag).
-      if (a && a.duration && !isNaN(a.duration) && narrationAudioUrl) {
-        setT(Math.min(1, a.currentTime / Math.max(timeline.duration, 0.0001)));
+      // When narration audio is set, always drive from a.currentTime so the
+      // animation stays locked to the voiceover. Use timeline.duration as the
+      // divisor before loadedmetadata fires (a.duration is NaN); once metadata
+      // loads the real duration is used. This prevents the clock-based fallback
+      // from diverging during the first ~200ms of audio buffering.
+      if (narrationAudioUrl && a) {
+        const dur = !isNaN(a.duration) && a.duration > 0 ? a.duration : timeline.duration;
+        setT(Math.min(1, a.currentTime / Math.max(dur, 0.0001)));
       } else {
         if (!startRef.current) startRef.current = now;
         const elapsed = ((now - startRef.current) / 1000) * speed;
