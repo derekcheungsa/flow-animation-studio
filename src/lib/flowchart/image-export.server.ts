@@ -382,21 +382,31 @@ async function encodeVideo(
     "-f", "mp4", "pipe:1",
   ]);
 
-  const chunks: Buffer[] = [];
-  ff.stdout.on("data", (c: Buffer) => chunks.push(c));
-  const done = new Promise<void>((resolve, reject) => {
-    ff.stdout.on("end", resolve);
-    ff.on("error", reject);
-    ff.on("close", (code) => { if (code !== 0) reject(new Error(`ffmpeg exited ${code}`)); });
-  });
-  ff.stderr.on("data", () => {});
+  const outChunks: Buffer[] = [];
+  const stderrChunks: Buffer[] = [];
+  ff.stdout.on("data", (c: Buffer) => outChunks.push(c));
+  ff.stderr.on("data", (c: Buffer) => stderrChunks.push(c));
+  ff.stdin.on("error", () => {}); // suppress EPIPE when ffmpeg exits early
 
+  const done = new Promise<Buffer>((resolve, reject) => {
+    ff.on("error", reject);
+    ff.on("close", (code) => {
+      if (code !== 0) {
+        const stderr = Buffer.concat(stderrChunks).toString().slice(-500);
+        reject(new Error(`ffmpeg exited ${code}: ${stderr}`));
+      } else {
+        resolve(Buffer.concat(outChunks));
+      }
+    });
+  });
+
+  // Write frames with backpressure to avoid OOM
   for await (const frame of frames()) {
-    ff.stdin.write(frame);
+    const ok = ff.stdin.write(frame);
+    if (!ok) await new Promise<void>((r) => ff.stdin.once("drain", r));
   }
   ff.stdin.end();
-  await done;
-  return Buffer.concat(chunks);
+  return done;
 }
 
 async function muxAudio(videoBuffer: Buffer, audioBuffer: Buffer): Promise<Buffer> {

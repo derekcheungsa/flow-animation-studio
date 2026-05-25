@@ -33,23 +33,31 @@ export async function renderVideoToBuffer(
   ]);
 
   const outChunks: Buffer[] = [];
+  const stderrChunks: Buffer[] = [];
   ff.stdout.on("data", (chunk: Buffer) => outChunks.push(chunk));
+  ff.stderr.on("data", (chunk: Buffer) => stderrChunks.push(chunk));
+  ff.stdin.on("error", () => {}); // suppress EPIPE when ffmpeg exits early
 
   const done = new Promise<Buffer>((resolve, reject) => {
-    ff.stdout.on("end", () => resolve(Buffer.concat(outChunks)));
     ff.on("error", reject);
     ff.on("close", (code) => {
-      if (code !== 0) reject(new Error(`ffmpeg exited with code ${code}`));
+      if (code !== 0) {
+        const stderr = Buffer.concat(stderrChunks).toString().slice(-500);
+        reject(new Error(`ffmpeg exited ${code}: ${stderr}`));
+      } else {
+        resolve(Buffer.concat(outChunks));
+      }
     });
   });
 
-  // Pipe raw RGBA frames into ffmpeg stdin
+  // Pipe raw RGBA frames with backpressure to avoid OOM
   for (let f = 0; f < totalFrames; f++) {
     const elapsedMs = (f / fps) * 1000;
     const t = Math.min(elapsedMs, laid.duration * 1000) / (laid.duration * 1000);
     renderFrame(ctx, laid, t, { width, height, bg: "#fafafa", fg: "#111", noShadow: true });
     const { data } = ctx.getImageData(0, 0, width, height);
-    ff.stdin.write(Buffer.from(data.buffer));
+    const ok = ff.stdin.write(Buffer.from(data.buffer));
+    if (!ok) await new Promise<void>((r) => ff.stdin.once("drain", r));
   }
 
   ff.stdin.end();
