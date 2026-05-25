@@ -419,26 +419,26 @@ async function probeAudioDuration(audioPath: string): Promise<number> {
   });
 }
 
-async function muxAudioToFile(videoPath: string, audioBuffer: Buffer, outputPath: string): Promise<void> {
-  const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-  const aPath = join(tmpdir(), `a-${id}.bin`);
-  await writeFile(aPath, audioBuffer);
-
-  // Probe the actual audio duration so we can cut precisely with -t instead of
-  // -shortest. -shortest truncates at whichever stream ends first; if the video
-  // (based on browser-measured duration) is even 1 frame shorter than what
-  // FFmpeg decodes, the tail of the audio gets silently dropped.
-  const audioDurSecs = await probeAudioDuration(aPath);
-
-  const stderrChunks: Buffer[] = [];
+async function muxAudioWithDuration(
+  videoPath: string,
+  audioPath: string,
+  audioDurSecs: number,
+  outputPath: string,
+): Promise<void> {
+  // Use -t <exact_duration> instead of -shortest. -shortest cuts at whichever
+  // stream ends first; if the video stream is even 1 frame shorter than the
+  // audio, the audio tail is silently dropped. With -t we cut at the actual
+  // probed audio duration, and the caller has guaranteed the video is at
+  // least that long.
   const muxArgs = [
-    "-i", videoPath, "-i", aPath,
+    "-i", videoPath, "-i", audioPath,
     "-map", "0:v:0", "-map", "1:a:0",
     "-c:v", "copy", "-c:a", "aac", "-b:a", "128k",
     ...(audioDurSecs > 0 ? ["-t", String(audioDurSecs)] : ["-shortest"]),
     "-y", outputPath,
   ];
 
+  const stderrChunks: Buffer[] = [];
   await new Promise<void>((resolve, reject) => {
     const ff = spawn("ffmpeg", muxArgs);
     ff.stderr.on("data", (c: Buffer) => stderrChunks.push(c));
@@ -452,7 +452,6 @@ async function muxAudioToFile(videoPath: string, audioBuffer: Buffer, outputPath
       }
     });
   });
-  await unlink(aPath).catch(() => {});
 }
 
 // ─── Main export entry point ──────────────────────────────────────────────────
@@ -474,8 +473,31 @@ export async function renderImageVideoToBuffer(req: ImageExportRequest): Promise
     },
   };
 
+  const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const audioPath = join(tmpdir(), `audio-${id}.mp3`);
+  const videoPath = join(tmpdir(), `video-${id}.mp4`);
+  const finalPath = join(tmpdir(), `final-${id}.mp4`);
+
+  // Probe the actual audio duration BEFORE computing totalMs. The browser-
+  // measured duration sent in req.audioDurationMs can be off by several
+  // seconds (VBR-ish MP3 estimation in HTMLAudioElement). If the video is
+  // built shorter than the audio FFmpeg will actually decode, the audio tail
+  // gets dropped at mux time. Using the probed duration to size the video
+  // guarantees the video is always >= audio length.
+  let probedAudioMs = 0;
+  let hasAudio = false;
+  if (audioBase64) {
+    await writeFile(audioPath, Buffer.from(audioBase64, "base64"));
+    hasAudio = true;
+    const probedSecs = await probeAudioDuration(audioPath);
+    if (probedSecs > 0) probedAudioMs = probedSecs * 1000;
+  }
+
   const { nodeWindows, edgeWindows, duration } = computeTimeline(diagram, scriptTimeline, settings);
-  const totalMs = Math.max(duration * 1000 + holdMs, req.audioDurationMs ?? 0);
+  const audioMs = Math.max(probedAudioMs, req.audioDurationMs ?? 0);
+  // Video must cover the longer of: animation timeline, or actual audio.
+  // holdMs adds a tail buffer (truncated by -t at mux time if audio present).
+  const totalMs = Math.max(duration * 1000, audioMs) + holdMs;
   const totalFrames = Math.max(1, Math.ceil((totalMs / 1000) * fps));
 
   const canvas = createCanvas(width, height);
@@ -485,10 +507,6 @@ export async function renderImageVideoToBuffer(req: ImageExportRequest): Promise
   const dimAmount = Math.max(0, Math.min(1, settings.bgOpacity));
   const dimCanvas = dimAmount > 0 ? createCanvas(width, height) : null;
   const dimCtx = dimCanvas ? (dimCanvas.getContext("2d") as unknown as CanvasRenderingContext2D) : null;
-
-  const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-  const videoPath = join(tmpdir(), `video-${id}.mp4`);
-  const finalPath = join(tmpdir(), `final-${id}.mp4`);
 
   try {
     async function* generateFrames() {
@@ -502,15 +520,15 @@ export async function renderImageVideoToBuffer(req: ImageExportRequest): Promise
 
     await encodeVideoToFile(generateFrames, width, height, fps, videoPath);
 
-    if (audioBase64) {
-      const audioBuffer = Buffer.from(audioBase64, "base64");
-      await muxAudioToFile(videoPath, audioBuffer, finalPath);
+    if (hasAudio) {
+      await muxAudioWithDuration(videoPath, audioPath, probedAudioMs / 1000, finalPath);
       return await readFile(finalPath);
     }
 
     return await readFile(videoPath);
   } finally {
     await Promise.allSettled([
+      unlink(audioPath).catch(() => {}),
       unlink(videoPath).catch(() => {}),
       unlink(finalPath).catch(() => {}),
     ]);

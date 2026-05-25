@@ -41,12 +41,26 @@ export function buildSentenceTimings(
   // splitSentences normalizes those away. Build a normalized view of the
   // reconstructed string for searching, and a parallel index map so we can
   // still look up the original char-level timestamps.
+  //
+  // We walk only the slice between the first and last non-whitespace char so
+  // leading / trailing whitespace never enters the normalized string. Internal
+  // whitespace runs collapse to a single space whose normToRaw entry points to
+  // the first whitespace char in that run.
   const rawReconstructed = alignment.chars.join("");
-  // Map each position in the normalized string → position in the raw string
+  let firstNS = -1;
+  let lastNS = -1;
+  for (let i = 0; i < rawReconstructed.length; i++) {
+    if (!/\s/.test(rawReconstructed[i])) {
+      if (firstNS === -1) firstNS = i;
+      lastNS = i;
+    }
+  }
+  if (firstNS === -1) return null;
+
   const normToRaw: number[] = [];
   let normalizedReconstructed = "";
   let prevWasSpace = false;
-  for (let i = 0; i < rawReconstructed.length; i++) {
+  for (let i = firstNS; i <= lastNS; i++) {
     const ch = rawReconstructed[i];
     if (/\s/.test(ch)) {
       if (!prevWasSpace) { normalizedReconstructed += " "; normToRaw.push(i); }
@@ -57,8 +71,6 @@ export function buildSentenceTimings(
       prevWasSpace = false;
     }
   }
-  normalizedReconstructed = normalizedReconstructed.trim();
-  if (normToRaw.length > normalizedReconstructed.length) normToRaw.shift();
 
   const out: { startMs: number; endMs: number }[] = [];
   let cursor = 0;
