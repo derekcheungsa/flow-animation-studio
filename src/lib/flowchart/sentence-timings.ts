@@ -37,16 +37,39 @@ export function buildSentenceTimings(
   const sentences = splitSentences(script);
   if (!sentences.length) return null;
 
-  const reconstructed = alignment.chars.join("");
+  // The text sent to ElevenLabs may have raw newlines / runs of whitespace;
+  // splitSentences normalizes those away. Build a normalized view of the
+  // reconstructed string for searching, and a parallel index map so we can
+  // still look up the original char-level timestamps.
+  const rawReconstructed = alignment.chars.join("");
+  // Map each position in the normalized string → position in the raw string
+  const normToRaw: number[] = [];
+  let normalizedReconstructed = "";
+  let prevWasSpace = false;
+  for (let i = 0; i < rawReconstructed.length; i++) {
+    const ch = rawReconstructed[i];
+    if (/\s/.test(ch)) {
+      if (!prevWasSpace) { normalizedReconstructed += " "; normToRaw.push(i); }
+      prevWasSpace = true;
+    } else {
+      normalizedReconstructed += ch;
+      normToRaw.push(i);
+      prevWasSpace = false;
+    }
+  }
+  normalizedReconstructed = normalizedReconstructed.trim();
+  if (normToRaw.length > normalizedReconstructed.length) normToRaw.shift();
+
   const out: { startMs: number; endMs: number }[] = [];
   let cursor = 0;
 
   for (const sentence of sentences) {
-    const idx = reconstructed.indexOf(sentence, cursor);
+    const idx = normalizedReconstructed.indexOf(sentence, cursor);
     if (idx < 0) return null; // mismatch — caller falls back
 
-    const startCharIdx = idx;
-    const endCharIdx = idx + sentence.length - 1;
+    const startCharIdx = normToRaw[idx];
+    const endCharIdx = normToRaw[idx + sentence.length - 1];
+    if (startCharIdx == null || endCharIdx == null) return null;
     if (endCharIdx >= alignment.startMs.length) return null;
 
     const startMs = alignment.startMs[startCharIdx];
@@ -56,7 +79,7 @@ export function buildSentenceTimings(
     }
 
     out.push({ startMs, endMs });
-    cursor = endCharIdx + 1;
+    cursor = idx + sentence.length;
   }
 
   // Sanity: must be monotonic non-decreasing.

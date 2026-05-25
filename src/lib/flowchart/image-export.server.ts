@@ -404,19 +404,43 @@ async function encodeVideoToFile(
   return done;
 }
 
+async function probeAudioDuration(audioPath: string): Promise<number> {
+  return new Promise<number>((resolve) => {
+    const ff = spawn("ffprobe", [
+      "-v", "error",
+      "-show_entries", "format=duration",
+      "-of", "default=noprint_wrappers=1:nokey=1",
+      audioPath,
+    ]);
+    let out = "";
+    ff.stdout.on("data", (d: Buffer) => { out += d.toString(); });
+    ff.on("close", () => resolve(parseFloat(out.trim()) || 0));
+    ff.on("error", () => resolve(0));
+  });
+}
+
 async function muxAudioToFile(videoPath: string, audioBuffer: Buffer, outputPath: string): Promise<void> {
   const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
   const aPath = join(tmpdir(), `a-${id}.bin`);
   await writeFile(aPath, audioBuffer);
 
+  // Probe the actual audio duration so we can cut precisely with -t instead of
+  // -shortest. -shortest truncates at whichever stream ends first; if the video
+  // (based on browser-measured duration) is even 1 frame shorter than what
+  // FFmpeg decodes, the tail of the audio gets silently dropped.
+  const audioDurSecs = await probeAudioDuration(aPath);
+
   const stderrChunks: Buffer[] = [];
+  const muxArgs = [
+    "-i", videoPath, "-i", aPath,
+    "-map", "0:v:0", "-map", "1:a:0",
+    "-c:v", "copy", "-c:a", "aac", "-b:a", "128k",
+    ...(audioDurSecs > 0 ? ["-t", String(audioDurSecs)] : ["-shortest"]),
+    "-y", outputPath,
+  ];
+
   await new Promise<void>((resolve, reject) => {
-    const ff = spawn("ffmpeg", [
-      "-i", videoPath, "-i", aPath,
-      "-map", "0:v:0", "-map", "1:a:0",
-      "-c:v", "copy", "-c:a", "aac", "-b:a", "128k",
-      "-shortest", "-y", outputPath,
-    ]);
+    const ff = spawn("ffmpeg", muxArgs);
     ff.stderr.on("data", (c: Buffer) => stderrChunks.push(c));
     ff.on("error", reject);
     ff.on("close", (code) => {

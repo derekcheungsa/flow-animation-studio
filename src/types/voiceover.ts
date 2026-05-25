@@ -25,8 +25,8 @@ export const AVAILABLE_MODELS = [
 export const DEFAULT_SETTINGS: VoiceSettings = {
   voiceId: "bfRLHFDgAQNtohbAeODN",
   modelId: "eleven_v3",
-  preset: "consistent",
-  ...PRESET_VALUES.consistent,
+  preset: "natural",
+  ...PRESET_VALUES.natural,
 };
 
 export function mergeWithDefaults(loaded: Partial<VoiceSettings> | null | undefined): VoiceSettings {
