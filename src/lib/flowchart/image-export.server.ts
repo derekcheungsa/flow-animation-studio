@@ -325,7 +325,10 @@ function renderFrame(
   // Subtitle overlay
   if (scriptTimeline?.segments.length) {
     const ms = seconds * 1000;
-    const seg = scriptTimeline.segments.find((s) => ms >= s.startMs && ms < s.endMs);
+    const seg = scriptTimeline.segments.find((s, i) => {
+      const displayEnd = scriptTimeline!.segments[i + 1]?.startMs ?? scriptTimeline!.totalMs;
+      return ms >= s.startMs && ms < displayEnd;
+    });
     if (seg) {
       const fontSize = Math.max(14, outH * 0.022);
       const padding = fontSize * 0.8;

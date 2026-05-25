@@ -207,7 +207,7 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
   const [imgSize, setImgSize] = useState<{ w: number; h: number } | null>(null);
   const [t, setT] = useState(0);
   const [playing, setPlaying] = useState(true);
-  const [bgOpacity, setBgOpacity] = useState(0.55);
+  const [bgOpacity, setBgOpacity] = useState(0);
   const [speedInternal, setSpeedInternal] = useState(1);
   const speed = speedProp ?? speedInternal;
   const setSpeed = (s: number) => {
@@ -405,9 +405,10 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
   const baseStrokeW = Math.max(2.5, vbH * 0.006) * arrowWidth;
 
   const activeSegmentIdx = scriptTimeline
-    ? scriptTimeline.segments.findIndex(
-        (s) => seconds * 1000 >= s.startMs && seconds * 1000 < s.endMs
-      )
+    ? scriptTimeline.segments.findIndex((s, i) => {
+        const displayEnd = scriptTimeline.segments[i + 1]?.startMs ?? scriptTimeline.totalMs;
+        return seconds * 1000 >= s.startMs && seconds * 1000 < displayEnd;
+      })
     : -1;
   const activeSegment = activeSegmentIdx >= 0 ? scriptTimeline!.segments[activeSegmentIdx] : null;
 
