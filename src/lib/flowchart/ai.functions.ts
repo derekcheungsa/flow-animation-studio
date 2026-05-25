@@ -510,7 +510,7 @@ function splitSentences(script: string): string[] {
 }
 
 export const alignScriptToDiagram = createServerFn({ method: "POST" })
-  .inputValidator((input: { script: string; diagram: ImageDiagram; wpm?: number }) => {
+  .inputValidator((input: { script: string; diagram: ImageDiagram; wpm?: number; overrides?: Record<string, string> }) => {
     if (!input?.script?.trim()) throw new Error("Script is empty");
     if (input.script.length > 30_000) throw new Error("Script too long (max ~30k chars)");
     if (!input.diagram?.nodes?.length) throw new Error("Diagram has no nodes");
@@ -734,6 +734,40 @@ export const alignScriptToDiagram = createServerFn({ method: "POST" })
           arr.push(r);
           reassigned.set(targetIdx, arr);
           placedIds.add(key);
+        }
+      }
+
+      // Third pass: user-supplied overrides. The client stores them as
+      // `{ "node:abc" | "edge:xyz": <full sentence text> }`. We locate the
+      // sentence by exact text, then by case-insensitive trimmed match, and
+      // forcibly move the reveal there — removing it from any previous
+      // placement. Overrides whose target sentence no longer exists are
+      // silently dropped (the user can re-establish them).
+      if (data.overrides && Object.keys(data.overrides).length > 0) {
+        const normalize = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
+        const normalizedSentences = sentences.map(normalize);
+        for (const [revealKey, hint] of Object.entries(data.overrides)) {
+          const colon = revealKey.indexOf(":");
+          if (colon < 0) continue;
+          const kind = revealKey.slice(0, colon) as "node" | "edge";
+          const id = revealKey.slice(colon + 1);
+          if (kind !== "node" && kind !== "edge") continue;
+          if (kind === "node" && !nodeIds.has(id)) continue;
+          if (kind === "edge" && !edgeIds.has(id)) continue;
+          let targetIdx = sentences.indexOf(hint);
+          if (targetIdx < 0) targetIdx = normalizedSentences.indexOf(normalize(hint));
+          if (targetIdx < 0) continue;
+          // Remove from current placement(s)
+          for (const [idx, arr] of reassigned) {
+            const filtered = arr.filter((r) => !(r.kind === kind && r.id === id));
+            if (filtered.length !== arr.length) reassigned.set(idx, filtered);
+          }
+          // Place at target
+          const targetArr = reassigned.get(targetIdx) ?? [];
+          if (!targetArr.some((r) => r.kind === kind && r.id === id)) {
+            targetArr.push({ kind, id });
+            reassigned.set(targetIdx, targetArr);
+          }
         }
       }
 

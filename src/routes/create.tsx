@@ -11,6 +11,7 @@ import { DiagramUploader } from "@/components/DiagramUploader";
 import { AnimatedImageCanvas, type AnimatedImageCanvasHandle } from "@/components/AnimatedImageCanvas";
 import { ImageDiagramExport } from "@/components/ImageDiagramExport";
 import { ScriptPanel } from "@/components/ScriptPanel";
+import { RevealAssignmentEditor } from "@/components/RevealAssignmentEditor";
 import { SAMPLE_CHART, getTemplate } from "@/lib/flowchart/templates";
 import type { Flowchart } from "@/lib/flowchart/types";
 import type { ImageExtractResult, ScriptTimeline } from "@/lib/flowchart/image-diagram";
@@ -55,6 +56,9 @@ function CreatePage() {
   const [scriptTimeline, setScriptTimeline] = useState<ScriptTimeline | null>(null);
   const [alignedScript, setAlignedScript] = useState<string>("");
   const [aligning, setAligning] = useState(false);
+  // User-supplied reveal overrides. Keyed by "kind:id"; value is the target
+  // sentence text. Sent to alignScriptToDiagram so they survive re-aligns.
+  const [revealOverrides, setRevealOverrides] = useState<Record<string, string>>({});
   const [voice, setVoice] = useState<VoiceSettings>(DEFAULT_SETTINGS);
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
   const [audioBlob, setAudioBlob] = useState<Blob | null>(null);
@@ -218,6 +222,7 @@ function CreatePage() {
               setName(r.diagram.title ?? "Imported diagram");
               setScriptTimeline(null);
               setAlignedScript("");
+              setRevealOverrides({});
               if (audioUrl) URL.revokeObjectURL(audioUrl);
               setAudioUrl(null);
               setAudioBlob(null);
@@ -236,6 +241,7 @@ function CreatePage() {
             onClear={() => {
               setScriptTimeline(null);
               setAlignedScript("");
+              setRevealOverrides({});
               setAnimKey((k) => k + 1);
               if (audioUrl) URL.revokeObjectURL(audioUrl);
               setAudioUrl(null);
@@ -249,7 +255,7 @@ function CreatePage() {
                 // Run mapping + TTS in parallel — mapping doesn't need audio,
                 // and we want both for precise timing reconciliation.
                 const [res, tts] = await Promise.all([
-                  alignScript({ data: { script, diagram: imageResult.diagram, wpm } }),
+                  alignScript({ data: { script, diagram: imageResult.diagram, wpm, overrides: revealOverrides } }),
                   synthesize({
                     data: {
                       text: script,
@@ -331,6 +337,34 @@ function CreatePage() {
               }
             }}
           />
+          {imageResult && scriptTimeline && (
+            <RevealAssignmentEditor
+              scriptTimeline={scriptTimeline}
+              diagram={imageResult.diagram}
+              onMove={(revealKey, newSentenceIdx) => {
+                if (!scriptTimeline) return;
+                const target = scriptTimeline.segments[newSentenceIdx];
+                if (!target) return;
+                const colon = revealKey.indexOf(":");
+                if (colon < 0) return;
+                const kind = revealKey.slice(0, colon) as "node" | "edge";
+                const id = revealKey.slice(colon + 1);
+                // Update local timeline: remove from any segment, then add to target.
+                const nextSegments = scriptTimeline.segments.map((seg, i) => {
+                  const filtered = seg.reveal.filter(
+                    (r) => !(r.kind === kind && r.id === id),
+                  );
+                  if (i === newSentenceIdx && !filtered.some((r) => r.kind === kind && r.id === id)) {
+                    return { ...seg, reveal: [...filtered, { kind, id }] };
+                  }
+                  return { ...seg, reveal: filtered };
+                });
+                setScriptTimeline({ ...scriptTimeline, segments: nextSegments });
+                setAnimKey((k) => k + 1);
+                setRevealOverrides((prev) => ({ ...prev, [revealKey]: target.text }));
+              }}
+            />
+          )}
           <VoiceSettingsPanel settings={voice} onChange={setVoice} disabled={aligning} />
           <FlowchartChat
             onSubmit={runGenerate}
