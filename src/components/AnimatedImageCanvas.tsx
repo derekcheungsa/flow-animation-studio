@@ -10,6 +10,25 @@ export interface AnimatedImageCanvasHandle {
   renderFrameToCanvas: (ctx: CanvasRenderingContext2D, options: { width: number; height: number; seconds?: number; backgroundFill?: string }) => Promise<void>;
   pause: () => void;
   play: () => void;
+  getExportData: () => {
+    imageDataUrl: string;
+    diagram: ImageDiagram;
+    scriptTimeline: ScriptTimeline | null | undefined;
+    naturalWidth: number;
+    naturalHeight: number;
+    settings: {
+      revealStyle: "grow" | "fade" | "sweep" | "pop";
+      revealOrder: "sequential" | "all" | "top-down" | "random";
+      nodeDur: number;
+      edgeDur: number;
+      gap: number;
+      endPause: number;
+      arrowColor: string;
+      arrowWidth: number;
+      arrowDashed: boolean;
+      bgOpacity: number;
+    };
+  };
 }
 
 type RevealStyle = "grow" | "fade" | "sweep" | "pop";
@@ -475,8 +494,15 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
     renderFrameToCanvas,
     pause: () => { pausedRef.current = true; cancelAnimationFrame(rafRef.current); setPlaying(false); },
     play: () => { pausedRef.current = false; startRef.current = 0; setPlaying(true); },
-
-  }), []);
+    getExportData: () => ({
+      imageDataUrl,
+      diagram,
+      scriptTimeline,
+      naturalWidth: imageElRef.current?.naturalWidth ?? 1,
+      naturalHeight: imageElRef.current?.naturalHeight ?? 1,
+      settings: { revealStyle, revealOrder, nodeDur, edgeDur, gap, endPause, arrowColor, arrowWidth, arrowDashed, bgOpacity },
+    }),
+  }), [imageDataUrl, diagram, scriptTimeline, revealStyle, revealOrder, nodeDur, edgeDur, gap, endPause, arrowColor, arrowWidth, arrowDashed, bgOpacity]);
 
   useEffect(() => {
     const onChange = () => setIsFullscreen(document.fullscreenElement === stageRef.current);
