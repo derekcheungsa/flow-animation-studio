@@ -32,8 +32,11 @@ export const synthesizeNarration = createServerFn({ method: "POST" })
     try {
       // /with-timestamps returns JSON with audio_base64 + (normalized_)alignment
       const url = `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(data.voiceId)}/with-timestamps?output_format=mp3_44100_128`;
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 60_000);
       const res = await fetch(url, {
         method: "POST",
+        signal: controller.signal,
         headers: {
           "xi-api-key": apiKey,
           "Content-Type": "application/json",
@@ -50,6 +53,7 @@ export const synthesizeNarration = createServerFn({ method: "POST" })
         }),
       });
 
+      clearTimeout(timeoutId);
       if (!res.ok) {
         const errText = await res.text().catch(() => "");
         return {
@@ -101,6 +105,7 @@ export const synthesizeNarration = createServerFn({ method: "POST" })
         alignment,
       };
     } catch (e) {
-      return { ok: false, error: (e as Error)?.message ?? "TTS request failed" };
+      const msg = (e as Error)?.message ?? "TTS request failed";
+      return { ok: false, error: msg.includes("aborted") ? "TTS request timed out (60s)" : msg };
     }
   });

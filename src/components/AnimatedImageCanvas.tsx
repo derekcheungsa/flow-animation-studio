@@ -207,7 +207,7 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
   const [imgSize, setImgSize] = useState<{ w: number; h: number } | null>(null);
   const [t, setT] = useState(0);
   const [playing, setPlaying] = useState(true);
-  const [bgOpacity, setBgOpacity] = useState(0.05);
+  const [bgOpacity, setBgOpacity] = useState(0.55);
   const [speedInternal, setSpeedInternal] = useState(1);
   const speed = speedProp ?? speedInternal;
   const setSpeed = (s: number) => {
@@ -630,19 +630,31 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
           if (!revealRect) return null;
 
           return (
-            <rect
-              key={`halo-${n.id}`}
-              x={revealRect.x}
-              y={revealRect.y}
-              width={revealRect.width}
-              height={revealRect.height}
-              rx={revealRect.radius}
-              ry={revealRect.radius}
-              fill="none"
-              stroke="white"
-              strokeWidth={Math.max(2, vbH * 0.004)}
-              opacity={0.15 + revealRect.alpha * 0.5}
-            />
+            <g key={`halo-${n.id}`}>
+              {/* colored tint fill so the highlight is visible on any background */}
+              <rect
+                x={revealRect.x}
+                y={revealRect.y}
+                width={revealRect.width}
+                height={revealRect.height}
+                rx={revealRect.radius}
+                ry={revealRect.radius}
+                fill={arrowColor}
+                fillOpacity={revealRect.alpha * 0.18}
+              />
+              <rect
+                x={revealRect.x}
+                y={revealRect.y}
+                width={revealRect.width}
+                height={revealRect.height}
+                rx={revealRect.radius}
+                ry={revealRect.radius}
+                fill="none"
+                stroke="white"
+                strokeWidth={Math.max(2, vbH * 0.005)}
+                strokeOpacity={0.3 + revealRect.alpha * 0.6}
+              />
+            </g>
           );
         })}
 

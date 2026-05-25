@@ -269,20 +269,32 @@ function renderFrame(
     );
   }
 
-  // Halo borders
-  const haloStrokeW = Math.max(2, vbH * 0.004) * scale;
+  // Halo borders — colored tint fill + white stroke so they're visible on any background
+  const haloStrokeW = Math.max(2, vbH * 0.005) * scale;
   for (const n of diagram.nodes) {
     const win = nodeWindows.get(n.id);
     if (!win) continue;
     const p = windowProgress(seconds, win.start, win.end);
     const rr = getRevealRect(n.bbox, p, settings.revealStyle, vbW, vbH);
     if (!rr) continue;
+    const rx = offX + rr.x * scale;
+    const ry = offY + rr.y * scale;
+    const rw = Math.max(0, rr.width * scale);
+    const rh = Math.max(0, rr.height * scale);
+    const rr2 = rr.radius * scale;
     ctx.save();
-    ctx.globalAlpha = 0.15 + rr.alpha * 0.5;
+    // colored tint fill
+    ctx.globalAlpha = rr.alpha * 0.18;
+    ctx.fillStyle = settings.arrowColor;
+    ctx.beginPath();
+    ctx.roundRect(rx, ry, rw, rh, rr2);
+    ctx.fill();
+    // white outline
+    ctx.globalAlpha = 0.3 + rr.alpha * 0.6;
     ctx.strokeStyle = "white";
     ctx.lineWidth = haloStrokeW;
     ctx.beginPath();
-    ctx.roundRect(offX + rr.x * scale, offY + rr.y * scale, Math.max(0, rr.width * scale), Math.max(0, rr.height * scale), rr.radius * scale);
+    ctx.roundRect(rx, ry, rw, rh, rr2);
     ctx.stroke();
     ctx.restore();
   }
