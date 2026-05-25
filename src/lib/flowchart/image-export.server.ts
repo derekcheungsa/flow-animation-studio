@@ -322,48 +322,6 @@ function renderFrame(
     ctx.restore();
   }
 
-  // Subtitle overlay
-  if (scriptTimeline?.segments.length) {
-    const ms = seconds * 1000;
-    const seg = scriptTimeline.segments.find((s, i) => {
-      const displayEnd = scriptTimeline!.segments[i + 1]?.startMs ?? scriptTimeline!.totalMs;
-      return ms >= s.startMs && ms < displayEnd;
-    });
-    if (seg) {
-      const fontSize = Math.max(18, outH * 0.028);
-      const padding = fontSize * 0.8;
-      ctx.save();
-      ctx.font = `600 ${fontSize}px system-ui, -apple-system, sans-serif`;
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      const maxW = outW - padding * 4;
-      const words = seg.text.split(" ");
-      const lines: string[] = [];
-      let line = "";
-      for (const word of words) {
-        const test = line ? `${line} ${word}` : word;
-        if (ctx.measureText(test).width > maxW && line) { lines.push(line); line = word; }
-        else line = test;
-      }
-      if (line) lines.push(line);
-      const lineH = fontSize * 1.3;
-      const blockH = lines.length * lineH;
-      const baseY = outH - blockH - padding;
-      // Stroked white text instead of an opaque box — readable on any
-      // background without covering the bottom of the diagram.
-      ctx.lineJoin = "round";
-      ctx.strokeStyle = "rgba(0,0,0,0.9)";
-      ctx.lineWidth = fontSize * 0.22;
-      lines.forEach((l, i) => {
-        ctx.strokeText(l, outW / 2, baseY + lineH * 0.5 + i * lineH, maxW);
-      });
-      ctx.fillStyle = "white";
-      lines.forEach((l, i) => {
-        ctx.fillText(l, outW / 2, baseY + lineH * 0.5 + i * lineH, maxW);
-      });
-      ctx.restore();
-    }
-  }
 }
 
 // ─── FFmpeg helpers ───────────────────────────────────────────────────────────
