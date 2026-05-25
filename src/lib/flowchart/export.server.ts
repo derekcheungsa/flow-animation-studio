@@ -1,5 +1,8 @@
 import { createCanvas } from "@napi-rs/canvas";
 import { spawn } from "node:child_process";
+import { readFile, unlink } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { layoutChart } from "./layout";
 import { renderFrame } from "./canvas-renderer";
 import type { Flowchart } from "./types";
@@ -17,6 +20,9 @@ export async function renderVideoToBuffer(
   const canvas = createCanvas(width, height);
   const ctx = canvas.getContext("2d") as unknown as CanvasRenderingContext2D;
 
+  const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const outPath = join(tmpdir(), `flowchart-${id}.mp4`);
+
   const ff = spawn("ffmpeg", [
     "-f", "rawvideo",
     "-pixel_format", "rgba",
@@ -27,30 +33,26 @@ export async function renderVideoToBuffer(
     "-pix_fmt", "yuv420p",
     "-preset", "fast",
     "-crf", "23",
-    "-movflags", "frag_keyframe+empty_moov",
-    "-f", "mp4",
-    "pipe:1",
+    "-movflags", "+faststart",
+    "-y", outPath,
   ]);
 
-  const outChunks: Buffer[] = [];
   const stderrChunks: Buffer[] = [];
-  ff.stdout.on("data", (chunk: Buffer) => outChunks.push(chunk));
-  ff.stderr.on("data", (chunk: Buffer) => stderrChunks.push(chunk));
-  ff.stdin.on("error", () => {}); // suppress EPIPE when ffmpeg exits early
+  ff.stderr.on("data", (c: Buffer) => stderrChunks.push(c));
+  ff.stdin.on("error", () => {});
 
-  const done = new Promise<Buffer>((resolve, reject) => {
+  const done = new Promise<void>((resolve, reject) => {
     ff.on("error", reject);
     ff.on("close", (code) => {
       if (code !== 0) {
         const stderr = Buffer.concat(stderrChunks).toString().slice(-500);
         reject(new Error(`ffmpeg exited ${code}: ${stderr}`));
       } else {
-        resolve(Buffer.concat(outChunks));
+        resolve();
       }
     });
   });
 
-  // Pipe raw RGBA frames with backpressure to avoid OOM
   for (let f = 0; f < totalFrames; f++) {
     const elapsedMs = (f / fps) * 1000;
     const t = Math.min(elapsedMs, laid.duration * 1000) / (laid.duration * 1000);
@@ -61,5 +63,11 @@ export async function renderVideoToBuffer(
   }
 
   ff.stdin.end();
-  return done;
+  await done;
+
+  try {
+    return await readFile(outPath);
+  } finally {
+    await unlink(outPath).catch(() => {});
+  }
 }

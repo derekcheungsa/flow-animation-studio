@@ -214,8 +214,10 @@ function computeTimeline(
 
 // ─── Frame renderer ───────────────────────────────────────────────────────────
 
+// dimCanvas is allocated once per export and reused across frames to avoid GC churn.
 function renderFrame(
   ctx: CanvasRenderingContext2D,
+  dimCtx: CanvasRenderingContext2D | null,
   img: { width: number; height: number; draw: (c: CanvasRenderingContext2D, x: number, y: number, w: number, h: number) => void },
   diagram: ImageDiagram,
   nodeWindows: Map<string, { start: number; end: number }>,
@@ -236,18 +238,16 @@ function renderFrame(
   const offX = (outW - renderW) / 2;
   const offY = (outH - renderH) / 2;
 
-  // Background
   ctx.fillStyle = "#f5f5f5";
   ctx.fillRect(0, 0, outW, outH);
-
-  // Base image (fill VB area)
   img.draw(ctx, offX, offY, renderW, renderH);
 
-  // Dim overlay with reveal holes
+  // Dim overlay — reuse the pre-allocated dimCtx
   const dimAmount = Math.max(0, Math.min(1, settings.bgOpacity));
-  if (dimAmount > 0) {
-    const dimCanvas = createCanvas(outW, outH);
-    const dimCtx = dimCanvas.getContext("2d") as unknown as CanvasRenderingContext2D;
+  if (dimAmount > 0 && dimCtx) {
+    dimCtx.clearRect(0, 0, outW, outH);
+    dimCtx.globalCompositeOperation = "source-over";
+    dimCtx.globalAlpha = 1;
     dimCtx.fillStyle = `rgba(0,0,0,${dimAmount})`;
     dimCtx.fillRect(0, 0, outW, outH);
 
@@ -258,21 +258,18 @@ function renderFrame(
       const p = windowProgress(seconds, win.start, win.end);
       const rr = getRevealRect(n.bbox, p, settings.revealStyle, vbW, vbH);
       if (!rr) continue;
-      const rx = offX + rr.x * scale;
-      const ry = offY + rr.y * scale;
-      const rw = rr.width * scale;
-      const rh = rr.height * scale;
       dimCtx.globalAlpha = rr.alpha;
       dimCtx.beginPath();
-      dimCtx.roundRect(rx, ry, Math.max(0, rw), Math.max(0, rh), rr.radius * scale);
+      dimCtx.roundRect(offX + rr.x * scale, offY + rr.y * scale, Math.max(0, rr.width * scale), Math.max(0, rr.height * scale), rr.radius * scale);
       dimCtx.fill();
-      dimCtx.globalAlpha = 1;
     }
-
-    (ctx as unknown as { drawImage: (c: unknown, x: number, y: number) => void }).drawImage(dimCanvas, 0, 0);
+    dimCtx.globalAlpha = 1;
+    (ctx as unknown as { drawImage: (c: unknown, x: number, y: number) => void }).drawImage(
+      (dimCtx as unknown as { canvas: unknown }).canvas, 0, 0,
+    );
   }
 
-  // Halo borders around revealed nodes
+  // Halo borders
   const haloStrokeW = Math.max(2, vbH * 0.004) * scale;
   for (const n of diagram.nodes) {
     const win = nodeWindows.get(n.id);
@@ -280,16 +277,12 @@ function renderFrame(
     const p = windowProgress(seconds, win.start, win.end);
     const rr = getRevealRect(n.bbox, p, settings.revealStyle, vbW, vbH);
     if (!rr) continue;
-    const rx = offX + rr.x * scale;
-    const ry = offY + rr.y * scale;
-    const rw = rr.width * scale;
-    const rh = rr.height * scale;
     ctx.save();
     ctx.globalAlpha = 0.15 + rr.alpha * 0.5;
     ctx.strokeStyle = "white";
     ctx.lineWidth = haloStrokeW;
     ctx.beginPath();
-    ctx.roundRect(rx, ry, Math.max(0, rw), Math.max(0, rh), rr.radius * scale);
+    ctx.roundRect(offX + rr.x * scale, offY + rr.y * scale, Math.max(0, rr.width * scale), Math.max(0, rr.height * scale), rr.radius * scale);
     ctx.stroke();
     ctx.restore();
   }
@@ -301,13 +294,10 @@ function renderFrame(
     if (!win) continue;
     const p = windowProgress(seconds, win.start, win.end);
     if (p <= 0) continue;
-
-    // Scale points to canvas space
     const scaledPts = e.points.map((pt) => ({
-      x: (offX + pt.x * vbW * scale) / (outW),
-      y: (offY + pt.y * vbH * scale) / (outH),
+      x: (offX + pt.x * vbW * scale) / outW,
+      y: (offY + pt.y * vbH * scale) / outH,
     }));
-
     ctx.save();
     ctx.strokeStyle = settings.arrowColor;
     ctx.globalAlpha = 0.9;
@@ -316,14 +306,11 @@ function renderFrame(
     ctx.lineJoin = "round";
     drawPolyline(ctx, scaledPts, outW, outH, p);
     ctx.stroke();
-
-    if (p >= 0.98) {
-      drawArrowHead(ctx, scaledPts, outW, outH, settings.arrowColor, baseStrokeW * 3);
-    }
+    if (p >= 0.98) drawArrowHead(ctx, scaledPts, outW, outH, settings.arrowColor, baseStrokeW * 3);
     ctx.restore();
   }
 
-  // Text overlay for active script segment
+  // Subtitle overlay
   if (scriptTimeline?.segments.length) {
     const ms = seconds * 1000;
     const seg = scriptTimeline.segments.find((s) => ms >= s.startMs && ms < s.endMs);
@@ -334,9 +321,7 @@ function renderFrame(
       ctx.font = `${fontSize}px system-ui, -apple-system, sans-serif`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-
       const maxW = outW - padding * 4;
-      // Simple word wrap
       const words = seg.text.split(" ");
       const lines: string[] = [];
       let line = "";
@@ -346,20 +331,15 @@ function renderFrame(
         else line = test;
       }
       if (line) lines.push(line);
-
       const lineH = fontSize * 1.4;
       const boxH = lines.length * lineH + padding * 2;
       const boxY = outH - boxH - padding;
-
       ctx.fillStyle = "rgba(0,0,0,0.82)";
       ctx.beginPath();
       ctx.roundRect(padding, boxY, outW - padding * 2, boxH, fontSize * 0.4);
       ctx.fill();
-
       ctx.fillStyle = "white";
-      lines.forEach((l, i) => {
-        ctx.fillText(l, outW / 2, boxY + padding + lineH * 0.5 + i * lineH, maxW);
-      });
+      lines.forEach((l, i) => ctx.fillText(l, outW / 2, boxY + padding + lineH * 0.5 + i * lineH, maxW));
       ctx.restore();
     }
   }
@@ -367,10 +347,13 @@ function renderFrame(
 
 // ─── FFmpeg helpers ───────────────────────────────────────────────────────────
 
-async function encodeVideo(
+// Encodes frames to a file (not stdout) to avoid accumulating the entire
+// compressed video in memory during encoding.
+async function encodeVideoToFile(
   frames: () => AsyncGenerator<Buffer>,
   width: number, height: number, fps: number,
-): Promise<Buffer> {
+  outputPath: string,
+): Promise<void> {
   const ff = spawn("ffmpeg", [
     "-f", "rawvideo", "-pixel_format", "rgba",
     "-video_size", `${width}x${height}`,
@@ -378,29 +361,26 @@ async function encodeVideo(
     "-i", "pipe:0",
     "-c:v", "libx264", "-pix_fmt", "yuv420p",
     "-preset", "fast", "-crf", "23",
-    "-movflags", "frag_keyframe+empty_moov",
-    "-f", "mp4", "pipe:1",
+    "-movflags", "+faststart",
+    "-y", outputPath,
   ]);
 
-  const outChunks: Buffer[] = [];
   const stderrChunks: Buffer[] = [];
-  ff.stdout.on("data", (c: Buffer) => outChunks.push(c));
   ff.stderr.on("data", (c: Buffer) => stderrChunks.push(c));
-  ff.stdin.on("error", () => {}); // suppress EPIPE when ffmpeg exits early
+  ff.stdin.on("error", () => {});
 
-  const done = new Promise<Buffer>((resolve, reject) => {
+  const done = new Promise<void>((resolve, reject) => {
     ff.on("error", reject);
     ff.on("close", (code) => {
       if (code !== 0) {
         const stderr = Buffer.concat(stderrChunks).toString().slice(-500);
         reject(new Error(`ffmpeg exited ${code}: ${stderr}`));
       } else {
-        resolve(Buffer.concat(outChunks));
+        resolve();
       }
     });
   });
 
-  // Write frames with backpressure to avoid OOM
   for await (const frame of frames()) {
     const ok = ff.stdin.write(frame);
     if (!ok) await new Promise<void>((r) => ff.stdin.once("drain", r));
@@ -409,30 +389,31 @@ async function encodeVideo(
   return done;
 }
 
-async function muxAudio(videoBuffer: Buffer, audioBuffer: Buffer): Promise<Buffer> {
+async function muxAudioToFile(videoPath: string, audioBuffer: Buffer, outputPath: string): Promise<void> {
   const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-  const tmp = tmpdir();
-  const vPath = join(tmp, `v-${id}.mp4`);
-  const aPath = join(tmp, `a-${id}.mp3`);
-  const oPath = join(tmp, `o-${id}.mp4`);
+  const aPath = join(tmpdir(), `a-${id}.bin`);
+  await writeFile(aPath, audioBuffer);
 
-  await Promise.all([writeFile(vPath, videoBuffer), writeFile(aPath, audioBuffer)]);
-
+  const stderrChunks: Buffer[] = [];
   await new Promise<void>((resolve, reject) => {
     const ff = spawn("ffmpeg", [
-      "-i", vPath, "-i", aPath,
+      "-i", videoPath, "-i", aPath,
       "-map", "0:v:0", "-map", "1:a:0",
       "-c:v", "copy", "-c:a", "aac", "-b:a", "128k",
-      "-shortest", "-y", oPath,
+      "-shortest", "-y", outputPath,
     ]);
-    ff.stderr.on("data", () => {});
+    ff.stderr.on("data", (c: Buffer) => stderrChunks.push(c));
     ff.on("error", reject);
-    ff.on("close", (code) => (code === 0 ? resolve() : reject(new Error(`mux ffmpeg exited ${code}`))));
+    ff.on("close", (code) => {
+      if (code !== 0) {
+        const stderr = Buffer.concat(stderrChunks).toString().slice(-300);
+        reject(new Error(`mux ffmpeg exited ${code}: ${stderr}`));
+      } else {
+        resolve();
+      }
+    });
   });
-
-  const result = await readFile(oPath);
-  await Promise.allSettled([unlink(vPath), unlink(aPath), unlink(oPath)]);
-  return result;
+  await unlink(aPath).catch(() => {});
 }
 
 // ─── Main export entry point ──────────────────────────────────────────────────
@@ -461,21 +442,38 @@ export async function renderImageVideoToBuffer(req: ImageExportRequest): Promise
   const canvas = createCanvas(width, height);
   const ctx = canvas.getContext("2d") as unknown as CanvasRenderingContext2D;
 
-  async function* generateFrames() {
-    for (let f = 0; f < totalFrames; f++) {
-      const seconds = Math.min(duration, (f / fps));
-      renderFrame(ctx, imgProxy, diagram, nodeWindows, edgeWindows, settings, scriptTimeline, seconds, width, height);
-      const { data } = ctx.getImageData(0, 0, width, height);
-      yield Buffer.from(data.buffer);
+  // Pre-allocate dim canvas once — reused across all frames
+  const dimAmount = Math.max(0, Math.min(1, settings.bgOpacity));
+  const dimCanvas = dimAmount > 0 ? createCanvas(width, height) : null;
+  const dimCtx = dimCanvas ? (dimCanvas.getContext("2d") as unknown as CanvasRenderingContext2D) : null;
+
+  const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const videoPath = join(tmpdir(), `video-${id}.mp4`);
+  const finalPath = join(tmpdir(), `final-${id}.mp4`);
+
+  try {
+    async function* generateFrames() {
+      for (let f = 0; f < totalFrames; f++) {
+        const seconds = Math.min(duration, f / fps);
+        renderFrame(ctx, dimCtx, imgProxy, diagram, nodeWindows, edgeWindows, settings, scriptTimeline, seconds, width, height);
+        const { data } = ctx.getImageData(0, 0, width, height);
+        yield Buffer.from(data.buffer);
+      }
     }
+
+    await encodeVideoToFile(generateFrames, width, height, fps, videoPath);
+
+    if (audioBase64) {
+      const audioBuffer = Buffer.from(audioBase64, "base64");
+      await muxAudioToFile(videoPath, audioBuffer, finalPath);
+      return await readFile(finalPath);
+    }
+
+    return await readFile(videoPath);
+  } finally {
+    await Promise.allSettled([
+      unlink(videoPath).catch(() => {}),
+      unlink(finalPath).catch(() => {}),
+    ]);
   }
-
-  const videoBuffer = await encodeVideo(generateFrames, width, height, fps);
-
-  if (audioBase64) {
-    const audioBuffer = Buffer.from(audioBase64, "base64");
-    return muxAudio(videoBuffer, audioBuffer);
-  }
-
-  return videoBuffer;
 }
