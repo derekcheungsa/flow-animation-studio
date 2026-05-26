@@ -197,14 +197,9 @@ function CreatePage() {
             )}
           </div>
           <div
-            className="bg-zinc-50 ring-1 ring-black/5 rounded-2xl p-2 flex items-center justify-center overflow-hidden"
-            style={
-              imageResult && imageSize
-                ? { aspectRatio: `${imageSize.w} / ${imageSize.h}`, maxHeight: "65vh" }
-                : chart
-                ? { aspectRatio: "16 / 9", maxHeight: "55vh" }
-                : { minHeight: "280px" }
-            }
+            className={`bg-zinc-50 ring-1 ring-black/5 rounded-2xl p-2 flex items-center justify-center ${
+              imageResult || chart ? "flex-1 max-h-[60vh] min-h-[280px]" : "min-h-[280px]"
+            }`}
           >
             {imageResult ? (
               <AnimatedImageCanvas
