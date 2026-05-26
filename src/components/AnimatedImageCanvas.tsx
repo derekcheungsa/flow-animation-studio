@@ -240,6 +240,9 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
   const rafRef = useRef<number>(0);
   const startRef = useRef<number>(0);
   const pausedRef = useRef<boolean>(false);
+  // Wall-clock anchor for advancing the timeline past audio end (needed for
+  // the cinematic camera outro that runs after the narration finishes).
+  const audioOutroStartRef = useRef<number | null>(null);
 
 
   useEffect(() => {
@@ -284,7 +287,13 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
           else edgeWindows.set(r.id, { start: s, end: e });
         });
       }
-      return { nodeWindows, edgeWindows, duration: Math.max(1, maxEnd) };
+      // Outro: when the cinematic camera is on, leave time after the last
+      // segment ends for the camera to tween back to the full overview
+      // (~0.55s tween) and hold on it for a beat. Without cinematic the
+      // camera never moved, so no extra time is needed.
+      const OUTRO_DUR = 1.5;
+      const finalDur = cinematic ? maxEnd + OUTRO_DUR : maxEnd;
+      return { nodeWindows, edgeWindows, duration: Math.max(1, finalDur) };
     }
 
     if (revealOrder === "all") {
@@ -349,11 +358,12 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
     }
     for (const n of diagram.nodes) placeNode(n.id);
     return { nodeWindows, edgeWindows, duration: Math.max(cursor, 1) };
-  }, [diagram, revealOrder, nodeDur, edgeDur, gap, scriptTimeline]);
+  }, [diagram, revealOrder, nodeDur, edgeDur, gap, scriptTimeline, cinematic]);
 
 
   useEffect(() => {
     startRef.current = 0;
+    audioOutroStartRef.current = null;
     setT(0);
     setPlaying(true);
   }, [animationKey, diagram, revealOrder]);
@@ -370,8 +380,21 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
       // loads the real duration is used. This prevents the clock-based fallback
       // from diverging during the first ~200ms of audio buffering.
       if (narrationAudioUrl && a) {
-        const dur = !isNaN(a.duration) && a.duration > 0 ? a.duration : timeline.duration;
-        setT(Math.min(1, a.currentTime / Math.max(dur, 0.0001)));
+        const audioDur = !isNaN(a.duration) && a.duration > 0 ? a.duration : timeline.duration;
+        // Map a.currentTime to t via timeline.duration (NOT audioDur) so the
+        // visual is locked to wall-clock seconds — required because timeline
+        // can extend past audio when the cinematic outro adds a zoom-out tail.
+        // Once audio ends, advance the remaining timeline with wall clock so
+        // the outro zoom-out actually plays.
+        if (a.currentTime >= audioDur - 0.01) {
+          if (audioOutroStartRef.current === null) audioOutroStartRef.current = now;
+          const extra = (now - audioOutroStartRef.current) / 1000;
+          const sec = Math.min(timeline.duration, audioDur + extra);
+          setT(sec / Math.max(timeline.duration, 0.0001));
+        } else {
+          audioOutroStartRef.current = null;
+          setT(Math.min(1, a.currentTime / Math.max(timeline.duration, 0.0001)));
+        }
       } else {
         if (!startRef.current) startRef.current = now;
         const elapsed = ((now - startRef.current) / 1000) * speed;

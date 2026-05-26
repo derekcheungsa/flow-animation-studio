@@ -162,7 +162,12 @@ function computeTimeline(
         else edgeWindows.set(r.id, { start: ws, end: we });
       });
     }
-    return { nodeWindows, edgeWindows, duration: Math.max(1, maxEnd) };
+    // Outro: when cinematic camera is on, extend duration past the last
+    // segment so the camera has time to tween back to the full overview
+    // (~0.55s) and hold on it. Mirror of AnimatedImageCanvas.tsx.
+    const OUTRO_DUR = 1.5;
+    const finalDur = s.cinematicCamera ? maxEnd + OUTRO_DUR : maxEnd;
+    return { nodeWindows, edgeWindows, duration: Math.max(1, finalDur) };
   }
 
   if (s.revealOrder === "all") {
