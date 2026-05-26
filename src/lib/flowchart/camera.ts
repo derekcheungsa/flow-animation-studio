@@ -128,8 +128,8 @@ export function computeCameraBox(args: {
     diagram,
     vbW,
     vbH,
-    padding = 0.3,
-    minFrac = 0.65,
+    padding = 0.4,
+    minFrac = 0.85,
     tweenSecs = 0.55,
   } = args;
   const overview: BBox = { x: 0, y: 0, w: vbW, h: vbH };
