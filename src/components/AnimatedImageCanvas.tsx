@@ -2,6 +2,14 @@ import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState }
 import { flushSync } from "react-dom";
 import { windowProgress } from "@/lib/flowchart/layout";
 import { computeCameraBox } from "@/lib/flowchart/camera";
+import {
+  DEFAULT_STYLE,
+  PRESETS,
+  detectPreset,
+  dimRgba,
+  type HighlightPreset,
+  type HighlightStyle,
+} from "@/lib/flowchart/highlight-style";
 import type { ImageDiagram, ScriptTimeline } from "@/lib/flowchart/image-diagram";
 
 export interface AnimatedImageCanvasHandle {
@@ -29,6 +37,7 @@ export interface AnimatedImageCanvasHandle {
       arrowDashed: boolean;
       bgOpacity: number;
       cinematicCamera: boolean;
+      highlightStyle: HighlightStyle;
     };
   };
 }
@@ -209,7 +218,10 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
   const [imgSize, setImgSize] = useState<{ w: number; h: number } | null>(null);
   const [t, setT] = useState(0);
   const [playing, setPlaying] = useState(true);
-  const [bgOpacity, setBgOpacity] = useState(0);
+  const [highlightStyle, setHighlightStyle] = useState<HighlightStyle>(DEFAULT_STYLE);
+  const highlightPreset = detectPreset(highlightStyle);
+  const updateStyle = (patch: Partial<HighlightStyle>) =>
+    setHighlightStyle((s) => ({ ...s, ...patch }));
   const [speedInternal, setSpeedInternal] = useState(1);
   const speed = speedProp ?? speedInternal;
   const setSpeed = (s: number) => {
@@ -449,7 +461,7 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
         : { x: 0, y: 0, w: vbW, h: vbH },
     [cinematic, seconds, scriptTimeline, diagram, vbW, vbH],
   );
-  const dimAmount = Math.max(0, Math.min(1, bgOpacity));
+  const dimAmount = Math.max(0, Math.min(1, highlightStyle.dimAmount));
   const clipPrefix = `clip-${animationKey ?? "x"}`;
   const arrowId = `arr-${animationKey ?? "x"}`;
   const baseStrokeW = Math.max(2.5, vbH * 0.006) * arrowWidth;
@@ -579,9 +591,9 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
       scriptTimeline,
       naturalWidth: imageElRef.current?.naturalWidth ?? 1,
       naturalHeight: imageElRef.current?.naturalHeight ?? 1,
-      settings: { revealStyle, revealOrder, nodeDur, edgeDur, gap, endPause, arrowColor, arrowWidth, arrowDashed, bgOpacity, cinematicCamera: cinematic },
+      settings: { revealStyle, revealOrder, nodeDur, edgeDur, gap, endPause, arrowColor, arrowWidth, arrowDashed, bgOpacity: highlightStyle.dimAmount, cinematicCamera: cinematic, highlightStyle },
     }),
-  }), [imageDataUrl, diagram, scriptTimeline, revealStyle, revealOrder, nodeDur, edgeDur, gap, endPause, arrowColor, arrowWidth, arrowDashed, bgOpacity, cinematic]);
+  }), [imageDataUrl, diagram, scriptTimeline, revealStyle, revealOrder, nodeDur, edgeDur, gap, endPause, arrowColor, arrowWidth, arrowDashed, highlightStyle, cinematic]);
 
   useEffect(() => {
     const onChange = () => setIsFullscreen(document.fullscreenElement === stageRef.current);
@@ -647,6 +659,23 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
             <path d="M 0 0 L 10 5 L 0 10 z" fill={arrowColor} />
           </marker>
 
+          {highlightStyle.glowEnabled && (
+            <filter
+              id={`halo-glow-${clipPrefix}`}
+              x="-50%"
+              y="-50%"
+              width="200%"
+              height="200%"
+            >
+              <feGaussianBlur in="SourceAlpha" stdDeviation="6" />
+              <feFlood floodColor={highlightStyle.glowColor} floodOpacity="0.7" />
+              <feComposite in2="SourceAlpha" operator="in" />
+              <feMerge>
+                <feMergeNode />
+                <feMergeNode in="SourceGraphic" />
+              </feMerge>
+            </filter>
+          )}
         </defs>
 
 
@@ -667,8 +696,7 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
             y={0}
             width={vbW}
             height={vbH}
-            fill="black"
-            opacity={dimAmount}
+            fill={dimRgba(highlightStyle)}
             mask={`url(#${clipPrefix}-dim-mask)`}
           />
         )}
@@ -681,7 +709,10 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
           if (!revealRect) return null;
 
           return (
-            <g key={`halo-${n.id}`}>
+            <g
+              key={`halo-${n.id}`}
+              filter={highlightStyle.glowEnabled ? `url(#halo-glow-${clipPrefix})` : undefined}
+            >
               {/* colored tint fill so the highlight is visible on any background */}
               <rect
                 x={revealRect.x}
@@ -690,7 +721,7 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
                 height={revealRect.height}
                 rx={revealRect.radius}
                 ry={revealRect.radius}
-                fill={arrowColor}
+                fill={highlightStyle.haloColor}
                 fillOpacity={revealRect.alpha * 0.18}
               />
               <rect
@@ -701,7 +732,7 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
                 rx={revealRect.radius}
                 ry={revealRect.radius}
                 fill="none"
-                stroke="white"
+                stroke={highlightStyle.outlineColor}
                 strokeWidth={Math.max(2, vbH * 0.005)}
                 strokeOpacity={0.3 + revealRect.alpha * 0.6}
               />
@@ -808,12 +839,81 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
               className="flex-1 accent-primary h-1.5" />
             <span className="w-10 text-right">{speed.toFixed(2)}×</span>
           </div>
-          <div className="flex items-center gap-3">
-            <label className="whitespace-nowrap w-32">Dim outside highlights</label>
-            <input type="range" min={0} max={1} step={0.05} value={bgOpacity}
-              onChange={(e) => setBgOpacity(parseFloat(e.target.value))}
-              className="flex-1 accent-primary h-1.5" />
-            <span className="w-10 text-right">{(bgOpacity * 100).toFixed(0)}%</span>
+          <div className="rounded-md border border-border p-2 space-y-2">
+            <div className="flex items-center gap-3">
+              <label className="whitespace-nowrap w-32">Highlight preset</label>
+              <select
+                value={highlightPreset}
+                onChange={(e) => {
+                  const p = e.target.value as HighlightPreset;
+                  if (p !== "custom") setHighlightStyle(PRESETS[p]);
+                }}
+                className="flex-1 bg-background border border-border rounded px-2 py-1"
+              >
+                <option value="subtle">Subtle</option>
+                <option value="bold">Bold</option>
+                <option value="dramatic">Dramatic</option>
+                <option value="cinema">Cinema</option>
+                {highlightPreset === "custom" && <option value="custom">Custom</option>}
+              </select>
+            </div>
+            <div className="flex items-center gap-3">
+              <label className="whitespace-nowrap w-32">Halo color</label>
+              <input
+                type="color"
+                value={highlightStyle.haloColor}
+                onChange={(e) => updateStyle({ haloColor: e.target.value })}
+                className="h-7 w-12 rounded border border-border bg-background"
+              />
+              <label className="whitespace-nowrap ml-2">Outline</label>
+              <input
+                type="color"
+                value={highlightStyle.outlineColor}
+                onChange={(e) => updateStyle({ outlineColor: e.target.value })}
+                className="h-7 w-12 rounded border border-border bg-background"
+              />
+              <span className="flex-1" />
+            </div>
+            <div className="flex items-center gap-3">
+              <label className="flex items-center gap-2 w-32 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={highlightStyle.glowEnabled}
+                  onChange={(e) => updateStyle({ glowEnabled: e.target.checked })}
+                  className="accent-primary"
+                />
+                Glow
+              </label>
+              {highlightStyle.glowEnabled && (
+                <input
+                  type="color"
+                  value={highlightStyle.glowColor}
+                  onChange={(e) => updateStyle({ glowColor: e.target.value })}
+                  className="h-7 w-12 rounded border border-border bg-background"
+                />
+              )}
+              <span className="flex-1" />
+            </div>
+            <div className="flex items-center gap-3">
+              <label className="whitespace-nowrap w-32">Dim background</label>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.05}
+                value={highlightStyle.dimAmount}
+                onChange={(e) => updateStyle({ dimAmount: parseFloat(e.target.value) })}
+                className="flex-1 accent-primary h-1.5"
+              />
+              <input
+                type="color"
+                value={highlightStyle.dimColor}
+                onChange={(e) => updateStyle({ dimColor: e.target.value })}
+                className="h-7 w-10 rounded border border-border bg-background"
+                title="Dim overlay color"
+              />
+              <span className="w-10 text-right">{(highlightStyle.dimAmount * 100).toFixed(0)}%</span>
+            </div>
           </div>
           <label className="flex items-center gap-2 cursor-pointer select-none" title="Pan and zoom the viewport to frame each sentence's reveals">
             <input

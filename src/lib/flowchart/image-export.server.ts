@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { windowProgress } from "./layout";
 import { computeCameraBox } from "./camera";
+import { DEFAULT_STYLE, dimRgba, type HighlightStyle } from "./highlight-style";
 import type { ImageDiagram, ScriptTimeline } from "./image-diagram";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -21,6 +22,7 @@ export interface AnimationSettings {
   arrowDashed: boolean;
   bgOpacity: number;
   cinematicCamera?: boolean;
+  highlightStyle?: HighlightStyle;
 }
 
 export interface ImageExportRequest {
@@ -269,12 +271,13 @@ function renderFrame(
   img.draw(ctx, offX, offY, vbW * scale, vbH * scale);
 
   // Dim overlay — reuse the pre-allocated dimCtx
-  const dimAmount = Math.max(0, Math.min(1, settings.bgOpacity));
+  const style = settings.highlightStyle ?? DEFAULT_STYLE;
+  const dimAmount = Math.max(0, Math.min(1, style.dimAmount));
   if (dimAmount > 0 && dimCtx) {
     dimCtx.clearRect(0, 0, outW, outH);
     dimCtx.globalCompositeOperation = "source-over";
     dimCtx.globalAlpha = 1;
-    dimCtx.fillStyle = `rgba(0,0,0,${dimAmount})`;
+    dimCtx.fillStyle = dimRgba(style);
     dimCtx.fillRect(0, 0, outW, outH);
 
     dimCtx.globalCompositeOperation = "destination-out";
@@ -295,8 +298,9 @@ function renderFrame(
     );
   }
 
-  // Halo borders — colored tint fill + white stroke so they're visible on any background
+  // Halo borders — colored tint fill + customizable outline + optional glow
   const haloStrokeW = Math.max(2, vbH * 0.005) * scale;
+  const glowBlur = style.glowEnabled ? Math.max(6, vbH * 0.012) * scale : 0;
   for (const n of diagram.nodes) {
     const win = nodeWindows.get(n.id);
     if (!win) continue;
@@ -309,15 +313,21 @@ function renderFrame(
     const rh = Math.max(0, rr.height * scale);
     const rr2 = rr.radius * scale;
     ctx.save();
+    if (glowBlur > 0) {
+      ctx.shadowColor = style.glowColor;
+      ctx.shadowBlur = glowBlur;
+      ctx.shadowOffsetX = 0;
+      ctx.shadowOffsetY = 0;
+    }
     // colored tint fill
     ctx.globalAlpha = rr.alpha * 0.18;
-    ctx.fillStyle = settings.arrowColor;
+    ctx.fillStyle = style.haloColor;
     ctx.beginPath();
     ctx.roundRect(rx, ry, rw, rh, rr2);
     ctx.fill();
-    // white outline
+    // outline
     ctx.globalAlpha = 0.3 + rr.alpha * 0.6;
-    ctx.strokeStyle = "white";
+    ctx.strokeStyle = style.outlineColor;
     ctx.lineWidth = haloStrokeW;
     ctx.beginPath();
     ctx.roundRect(rx, ry, rw, rh, rr2);
