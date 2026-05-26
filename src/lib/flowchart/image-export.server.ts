@@ -4,6 +4,7 @@ import { writeFile, readFile, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { windowProgress } from "./layout";
+import { computeCameraBox } from "./camera";
 import type { ImageDiagram, ScriptTimeline } from "./image-diagram";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -19,6 +20,7 @@ export interface AnimationSettings {
   arrowWidth: number;
   arrowDashed: boolean;
   bgOpacity: number;
+  cinematicCamera?: boolean;
 }
 
 export interface ImageExportRequest {
@@ -239,15 +241,27 @@ function renderFrame(
   const vbW = VB;
   const vbH = VB * aspect;
 
-  const scale = Math.min(outW / vbW, outH / vbH);
-  const renderW = vbW * scale;
-  const renderH = vbH * scale;
-  const offX = (outW - renderW) / 2;
-  const offY = (outH - renderH) / 2;
+  // Cinematic camera: zoom/pan the viewport to frame the active sentence.
+  // Falls back to the full viewBox when disabled or there's no script timeline.
+  const camBox = settings.cinematicCamera
+    ? computeCameraBox({ seconds, segments: scriptTimeline?.segments ?? null, diagram, vbW, vbH })
+    : { x: 0, y: 0, w: vbW, h: vbH };
+
+  // Fit the (possibly cropped) camera box into the output frame, then shift
+  // the origin so viewBox-coord positions land in the right pixel positions.
+  // All downstream math uses `offX + x*scale` / `offY + y*scale` and is
+  // already in viewBox coords, so the camera transform "just works".
+  const scale = Math.min(outW / camBox.w, outH / camBox.h);
+  const offX = (outW - camBox.w * scale) / 2 - camBox.x * scale;
+  const offY = (outH - camBox.h * scale) / 2 - camBox.y * scale;
 
   ctx.fillStyle = "#f5f5f5";
   ctx.fillRect(0, 0, outW, outH);
-  img.draw(ctx, offX, offY, renderW, renderH);
+  // The image always fills the FULL viewBox (0..vbW × 0..vbH). offX/offY are
+  // already positioned so viewBox-coord (0,0) lands at the correct pixel
+  // given the camera transform — draw the image at the full viewBox size
+  // and the canvas clips whatever's outside the output frame.
+  img.draw(ctx, offX, offY, vbW * scale, vbH * scale);
 
   // Dim overlay — reuse the pre-allocated dimCtx
   const dimAmount = Math.max(0, Math.min(1, settings.bgOpacity));

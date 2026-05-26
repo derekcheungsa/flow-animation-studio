@@ -1,6 +1,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { windowProgress } from "@/lib/flowchart/layout";
+import { computeCameraBox } from "@/lib/flowchart/camera";
 import type { ImageDiagram, ScriptTimeline } from "@/lib/flowchart/image-diagram";
 
 export interface AnimatedImageCanvasHandle {
@@ -27,6 +28,7 @@ export interface AnimatedImageCanvasHandle {
       arrowWidth: number;
       arrowDashed: boolean;
       bgOpacity: number;
+      cinematicCamera: boolean;
     };
   };
 }
@@ -226,6 +228,7 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
   const [arrowColor, setArrowColor] = useState("#3b82f6");
   const [arrowWidth, setArrowWidth] = useState(1); // 1 = default
   const [arrowDashed, setArrowDashed] = useState(false);
+  const [cinematic, setCinematic] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -410,6 +413,19 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
   const aspect = imgSize ? imgSize.h / imgSize.w : 0.6;
   const vbW = VB;
   const vbH = VB * aspect;
+  const camBox = useMemo(
+    () =>
+      cinematic
+        ? computeCameraBox({
+            seconds,
+            segments: scriptTimeline?.segments ?? null,
+            diagram,
+            vbW,
+            vbH,
+          })
+        : { x: 0, y: 0, w: vbW, h: vbH },
+    [cinematic, seconds, scriptTimeline, diagram, vbW, vbH],
+  );
   const dimAmount = Math.max(0, Math.min(1, bgOpacity));
   const clipPrefix = `clip-${animationKey ?? "x"}`;
   const arrowId = `arr-${animationKey ?? "x"}`;
@@ -540,9 +556,9 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
       scriptTimeline,
       naturalWidth: imageElRef.current?.naturalWidth ?? 1,
       naturalHeight: imageElRef.current?.naturalHeight ?? 1,
-      settings: { revealStyle, revealOrder, nodeDur, edgeDur, gap, endPause, arrowColor, arrowWidth, arrowDashed, bgOpacity },
+      settings: { revealStyle, revealOrder, nodeDur, edgeDur, gap, endPause, arrowColor, arrowWidth, arrowDashed, bgOpacity, cinematicCamera: cinematic },
     }),
-  }), [imageDataUrl, diagram, scriptTimeline, revealStyle, revealOrder, nodeDur, edgeDur, gap, endPause, arrowColor, arrowWidth, arrowDashed, bgOpacity]);
+  }), [imageDataUrl, diagram, scriptTimeline, revealStyle, revealOrder, nodeDur, edgeDur, gap, endPause, arrowColor, arrowWidth, arrowDashed, bgOpacity, cinematic]);
 
   useEffect(() => {
     const onChange = () => setIsFullscreen(document.fullscreenElement === stageRef.current);
@@ -567,7 +583,7 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
       <div ref={stageRef} className={isFullscreen ? "bg-background flex min-h-screen items-center justify-center p-0" : "flex-1 min-h-0 w-full"}>
       <svg
         ref={svgRef}
-        viewBox={`0 0 ${vbW} ${vbH}`}
+        viewBox={`${camBox.x} ${camBox.y} ${camBox.w} ${camBox.h}`}
         className={isFullscreen ? "max-h-screen w-auto max-w-screen h-auto" : "w-full h-full"}
         preserveAspectRatio="xMidYMid meet"
       >
@@ -776,6 +792,18 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
               className="flex-1 accent-primary h-1.5" />
             <span className="w-10 text-right">{(bgOpacity * 100).toFixed(0)}%</span>
           </div>
+          <label className="flex items-center gap-2 cursor-pointer select-none" title="Pan and zoom the viewport to frame each sentence's reveals">
+            <input
+              type="checkbox"
+              checked={cinematic}
+              onChange={(e) => setCinematic(e.target.checked)}
+              className="accent-primary"
+            />
+            <span>Cinematic camera</span>
+            {!scriptTimeline && (
+              <span className="text-muted-foreground text-[10px]">(needs an aligned script)</span>
+            )}
+          </label>
 
           {settingsOpen && (
             <div className="mt-2 p-3 rounded-lg border border-border bg-card grid grid-cols-1 sm:grid-cols-2 gap-3">
