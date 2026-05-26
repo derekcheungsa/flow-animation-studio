@@ -59,6 +59,9 @@ function CreatePage() {
   // User-supplied reveal overrides. Keyed by "kind:id"; value is the target
   // sentence text. Sent to alignScriptToDiagram so they survive re-aligns.
   const [revealOverrides, setRevealOverrides] = useState<Record<string, string>>({});
+  // Natural pixel dimensions of the imported image — used to size the preview
+  // wrapper to the image's aspect so there's no letterboxing whitespace.
+  const [imageSize, setImageSize] = useState<{ w: number; h: number } | null>(null);
   const [voice, setVoice] = useState<VoiceSettings>(DEFAULT_SETTINGS);
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
   const [audioBlob, setAudioBlob] = useState<Blob | null>(null);
@@ -87,6 +90,15 @@ function CreatePage() {
       setProjectId(search.id);
     }).catch(() => toast.error("Couldn't load project"));
   }, [search.id]);
+
+  // Measure the imported image's natural aspect so the preview wrapper can
+  // match it (no letterboxing inside the preview tile).
+  useEffect(() => {
+    if (!imageResult) { setImageSize(null); return; }
+    const img = new Image();
+    img.onload = () => setImageSize({ w: img.naturalWidth, h: img.naturalHeight });
+    img.src = imageResult.imageDataUrl;
+  }, [imageResult]);
 
   // Initial prompt from landing
   useEffect(() => {
@@ -184,7 +196,16 @@ function CreatePage() {
               <FlowchartExport chart={chart} fileName={name} />
             )}
           </div>
-          <div className="flex-1 bg-zinc-50 ring-1 ring-black/5 rounded-2xl p-6 min-h-[400px] flex items-center justify-center">
+          <div
+            className="bg-zinc-50 ring-1 ring-black/5 rounded-2xl p-2 flex items-center justify-center overflow-hidden"
+            style={
+              imageResult && imageSize
+                ? { aspectRatio: `${imageSize.w} / ${imageSize.h}`, maxHeight: "65vh" }
+                : chart
+                ? { aspectRatio: "16 / 9", maxHeight: "55vh" }
+                : { minHeight: "280px" }
+            }
+          >
             {imageResult ? (
               <AnimatedImageCanvas
                 ref={imageCanvasRef}
