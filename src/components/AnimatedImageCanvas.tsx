@@ -261,20 +261,27 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
     const edgeWindows = new Map<string, { start: number; end: number }>();
 
     if (scriptTimeline && scriptTimeline.segments.length) {
+      // Minimum gap between reveal starts within the same sentence. If the
+      // sentence is too short to fit items at this pace they extend past the
+      // segment end — better to drift a beat past the narration than to flash
+      // four chips simultaneously.
+      const MIN_STEP = 0.35;
+      let maxEnd = scriptTimeline.totalMs / 1000;
       for (const seg of scriptTimeline.segments) {
         const start = seg.startMs / 1000;
         const end = seg.endMs / 1000;
-        // Each reveal item gets a window starting at the segment start with a fade-in.
         const items = seg.reveal;
-        const step = items.length > 1 ? (end - start) / items.length : 0;
+        const natural = items.length > 1 ? (end - start) / items.length : 0;
+        const step = items.length > 1 ? Math.max(natural, MIN_STEP) : 0;
         items.forEach((r, i) => {
           const s = start + step * i;
-          const e = Math.min(end, s + (r.kind === "edge" ? edgeDur : nodeDur));
+          const e = s + (r.kind === "edge" ? edgeDur : nodeDur);
+          if (e > maxEnd) maxEnd = e;
           if (r.kind === "node") nodeWindows.set(r.id, { start: s, end: e });
           else edgeWindows.set(r.id, { start: s, end: e });
         });
       }
-      return { nodeWindows, edgeWindows, duration: Math.max(1, scriptTimeline.totalMs / 1000) };
+      return { nodeWindows, edgeWindows, duration: Math.max(1, maxEnd) };
     }
 
     if (revealOrder === "all") {

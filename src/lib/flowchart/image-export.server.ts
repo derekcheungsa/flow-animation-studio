@@ -141,19 +141,26 @@ function computeTimeline(
   const edgeWindows = new Map<string, { start: number; end: number }>();
 
   if (scriptTimeline?.segments.length) {
+    // Minimum gap between reveal starts within the same sentence; reveals
+    // extend past segment end if needed for visual clarity. Keep in sync with
+    // AnimatedImageCanvas.tsx.
+    const MIN_STEP = 0.35;
+    let maxEnd = scriptTimeline.totalMs / 1000;
     for (const seg of scriptTimeline.segments) {
       const start = seg.startMs / 1000;
       const end = seg.endMs / 1000;
       const items = seg.reveal;
-      const step = items.length > 1 ? (end - start) / items.length : 0;
+      const natural = items.length > 1 ? (end - start) / items.length : 0;
+      const step = items.length > 1 ? Math.max(natural, MIN_STEP) : 0;
       items.forEach((r, i) => {
         const ws = start + step * i;
-        const we = Math.min(end, ws + (r.kind === "edge" ? edgeDur : nodeDur));
+        const we = ws + (r.kind === "edge" ? edgeDur : nodeDur);
+        if (we > maxEnd) maxEnd = we;
         if (r.kind === "node") nodeWindows.set(r.id, { start: ws, end: we });
         else edgeWindows.set(r.id, { start: ws, end: we });
       });
     }
-    return { nodeWindows, edgeWindows, duration: Math.max(1, scriptTimeline.totalMs / 1000) };
+    return { nodeWindows, edgeWindows, duration: Math.max(1, maxEnd) };
   }
 
   if (s.revealOrder === "all") {
@@ -485,7 +492,12 @@ export async function renderImageVideoToBuffer(req: ImageExportRequest): Promise
     await encodeVideoToFile(generateFrames, width, height, fps, videoPath);
 
     if (hasAudio) {
-      await muxAudioWithDuration(videoPath, audioPath, probedAudioMs / 1000, finalPath);
+      // Cut at whichever is longer: the audio or the animation. When a
+      // sentence is packed with reveals they spill past segment end (and may
+      // run past audio end), and we want those trailing reveals to survive in
+      // the exported video instead of being chopped at audio end.
+      const cutSecs = Math.max(probedAudioMs / 1000, duration);
+      await muxAudioWithDuration(videoPath, audioPath, cutSecs, finalPath);
       return await readFile(finalPath);
     }
 
