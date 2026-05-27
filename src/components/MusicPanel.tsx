@@ -1,8 +1,9 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
 interface Props {
   fileName: string | null;
+  url?: string | null;
   volume: number;
   onFile: (blob: Blob | null, name: string | null) => void;
   onVolumeChange: (v: number) => void;
@@ -11,8 +12,18 @@ interface Props {
   onGenerate?: (prompt: string, durationSec: number) => Promise<void>;
 }
 
+const SUGGESTED_PROMPTS = [
+  "soft corporate background, gentle piano, no drums",
+  "uplifting tech startup, subtle synth pluck, optimistic, no vocals",
+  "lo-fi explainer, mellow beats, looping, instrumental",
+  "minimal ambient pads, calm, slow build, focus mood",
+  "friendly tutorial opener, bright keys, gentle clap, instrumental",
+  "tech ambient, futuristic textures, no melody, looping",
+];
+
 export function MusicPanel({
   fileName,
+  url,
   volume,
   onFile,
   onVolumeChange,
@@ -22,7 +33,48 @@ export function MusicPanel({
   const [genPrompt, setGenPrompt] = useState("");
   const [genDuration, setGenDuration] = useState(15);
   const [generating, setGenerating] = useState(false);
+  const [previewing, setPreviewing] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const previewAudioRef = useRef<HTMLAudioElement | null>(null);
+
+  // Manage a preview <audio> element bound to the current music URL.
+  useEffect(() => {
+    if (!url) {
+      if (previewAudioRef.current) previewAudioRef.current.pause();
+      previewAudioRef.current = null;
+      setPreviewing(false);
+      return;
+    }
+    const a = new Audio(url);
+    a.loop = true;
+    a.preload = "auto";
+    a.volume = volume;
+    previewAudioRef.current = a;
+    return () => {
+      a.pause();
+      previewAudioRef.current = null;
+      setPreviewing(false);
+    };
+    // intentionally only re-init on url change — volume is handled separately
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [url]);
+
+  // Keep preview volume in sync with the slider while a track is loaded.
+  useEffect(() => {
+    if (previewAudioRef.current) previewAudioRef.current.volume = volume;
+  }, [volume]);
+
+  const togglePreview = () => {
+    const a = previewAudioRef.current;
+    if (!a) return;
+    if (a.paused) {
+      void a.play().catch(() => {});
+      setPreviewing(true);
+    } else {
+      a.pause();
+      setPreviewing(false);
+    }
+  };
 
   const handleFile = (file: File | null) => {
     if (!file) return;
@@ -93,11 +145,28 @@ export function MusicPanel({
                   if (inputRef.current) inputRef.current.value = "";
                 }}
                 className="text-sm px-3 py-1.5 rounded-md border border-border hover:bg-accent text-muted-foreground"
+                title="Remove the loaded track"
               >
                 Remove
               </button>
             )}
           </div>
+
+          {url && (
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={togglePreview}
+                className="text-sm px-3 py-1.5 rounded-md border border-border hover:bg-accent inline-flex items-center gap-1.5"
+              >
+                <span aria-hidden>{previewing ? "❚❚" : "▶"}</span>
+                <span>{previewing ? "Pause preview" : "Listen"}</span>
+              </button>
+              <span className="text-[11px] text-muted-foreground">
+                {previewing ? "Looping at preview volume" : "Hear the track on its own"}
+              </span>
+            </div>
+          )}
 
           {onGenerate && (
             <div className="border-t border-border pt-3 space-y-2">
@@ -118,6 +187,20 @@ export function MusicPanel({
                 disabled={generating}
                 className="w-full bg-background border border-border rounded-md px-2 py-1.5 text-xs outline-none focus:ring-1 focus:ring-ring disabled:opacity-50"
               />
+              <div className="flex flex-wrap gap-1">
+                {SUGGESTED_PROMPTS.map((p) => (
+                  <button
+                    key={p}
+                    type="button"
+                    onClick={() => setGenPrompt(p)}
+                    disabled={generating}
+                    title="Use this prompt"
+                    className="text-[10px] px-2 py-0.5 rounded-full border border-border bg-background hover:bg-accent text-muted-foreground hover:text-foreground disabled:opacity-50"
+                  >
+                    {p.split(",")[0]}
+                  </button>
+                ))}
+              </div>
               <div className="flex items-center gap-2 text-xs">
                 <label className="whitespace-nowrap text-muted-foreground">Length</label>
                 <input

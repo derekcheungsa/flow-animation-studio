@@ -449,6 +449,7 @@ function CreatePage() {
           )}
           <MusicPanel
             fileName={musicName}
+            url={musicUrl}
             volume={musicVolume}
             onVolumeChange={setMusicVolume}
             onFile={(blob, name) => {
