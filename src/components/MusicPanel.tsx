@@ -6,10 +6,22 @@ interface Props {
   volume: number;
   onFile: (blob: Blob | null, name: string | null) => void;
   onVolumeChange: (v: number) => void;
+  /** When provided, the panel shows a "Generate from prompt" section
+   *  alongside the file upload. Returns when the new blob is set. */
+  onGenerate?: (prompt: string, durationSec: number) => Promise<void>;
 }
 
-export function MusicPanel({ fileName, volume, onFile, onVolumeChange }: Props) {
+export function MusicPanel({
+  fileName,
+  volume,
+  onFile,
+  onVolumeChange,
+  onGenerate,
+}: Props) {
   const [open, setOpen] = useState(false);
+  const [genPrompt, setGenPrompt] = useState("");
+  const [genDuration, setGenDuration] = useState(30);
+  const [generating, setGenerating] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   const handleFile = (file: File | null) => {
@@ -23,6 +35,20 @@ export function MusicPanel({ fileName, volume, onFile, onVolumeChange }: Props) 
       return;
     }
     onFile(file, file.name);
+  };
+
+  const runGenerate = async () => {
+    if (!onGenerate) return;
+    if (!genPrompt.trim()) {
+      toast.error("Describe the music you want (e.g. \"uplifting corporate jazz\").");
+      return;
+    }
+    setGenerating(true);
+    try {
+      await onGenerate(genPrompt.trim(), genDuration);
+    } finally {
+      setGenerating(false);
+    }
   };
 
   return (
@@ -72,6 +98,51 @@ export function MusicPanel({ fileName, volume, onFile, onVolumeChange }: Props) 
               </button>
             )}
           </div>
+
+          {onGenerate && (
+            <div className="border-t border-border pt-3 space-y-2">
+              <p className="text-[11px] text-muted-foreground">
+                Or generate from a description (Noiz AI):
+              </p>
+              <input
+                type="text"
+                value={genPrompt}
+                onChange={(e) => setGenPrompt(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !generating) {
+                    e.preventDefault();
+                    void runGenerate();
+                  }
+                }}
+                placeholder="e.g. uplifting corporate jazz, soft piano"
+                disabled={generating}
+                className="w-full bg-background border border-border rounded-md px-2 py-1.5 text-xs outline-none focus:ring-1 focus:ring-ring disabled:opacity-50"
+              />
+              <div className="flex items-center gap-2 text-xs">
+                <label className="whitespace-nowrap text-muted-foreground">Length</label>
+                <input
+                  type="range"
+                  min={10}
+                  max={60}
+                  step={5}
+                  value={genDuration}
+                  onChange={(e) => setGenDuration(parseInt(e.target.value, 10))}
+                  disabled={generating}
+                  className="flex-1 accent-primary h-1.5 disabled:opacity-50"
+                />
+                <span className="w-10 text-right text-muted-foreground">{genDuration}s</span>
+                <button
+                  type="button"
+                  onClick={runGenerate}
+                  disabled={generating || !genPrompt.trim()}
+                  className="bg-primary text-primary-foreground text-xs px-3 py-1 rounded-md disabled:opacity-50"
+                >
+                  {generating ? "Generating…" : "Generate"}
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className="flex items-center gap-3 text-xs">
             <label className="whitespace-nowrap w-28">Volume</label>
             <input

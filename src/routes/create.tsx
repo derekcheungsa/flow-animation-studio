@@ -18,6 +18,7 @@ import type { Flowchart } from "@/lib/flowchart/types";
 import type { ImageExtractResult, ScriptTimeline } from "@/lib/flowchart/image-diagram";
 import { generateFlowchart, editImageDiagram, alignScriptToDiagram } from "@/lib/flowchart/ai.functions";
 import { synthesizeNarration } from "@/lib/flowchart/tts.functions";
+import { generateMusic } from "@/lib/flowchart/music.functions";
 import { buildSentenceTimings } from "@/lib/flowchart/sentence-timings";
 import { saveProject, getProject } from "@/lib/flowchart/projects.functions";
 import { DEFAULT_SETTINGS, type VoiceSettings } from "@/types/voiceover";
@@ -42,6 +43,7 @@ function CreatePage() {
   const editImage = useServerFn(editImageDiagram);
   const alignScript = useServerFn(alignScriptToDiagram);
   const synthesize = useServerFn(synthesizeNarration);
+  const genMusic = useServerFn(generateMusic);
   const save = useServerFn(saveProject);
   const load = useServerFn(getProject);
 
@@ -460,6 +462,21 @@ function CreatePage() {
                 setMusicUrl(null);
                 setMusicName(null);
               }
+            }}
+            onGenerate={async (prompt, duration) => {
+              const res = await genMusic({ data: { prompt, duration } });
+              if (!res.ok) {
+                toast.error(res.error);
+                return;
+              }
+              const bin = Uint8Array.from(atob(res.audioBase64), (c) => c.charCodeAt(0));
+              const blob = new Blob([bin], { type: res.mimeType });
+              if (musicUrl) URL.revokeObjectURL(musicUrl);
+              setMusicBlob(blob);
+              setMusicUrl(URL.createObjectURL(blob));
+              const trimmed = prompt.length > 40 ? `${prompt.slice(0, 40)}…` : prompt;
+              setMusicName(`Generated · ${trimmed}`);
+              toast.success(`Generated ${duration}s of music`);
             }}
           />
           <VoiceSettingsPanel settings={voice} onChange={setVoice} disabled={aligning} />
