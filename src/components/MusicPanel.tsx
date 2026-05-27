@@ -20,7 +20,7 @@ export function MusicPanel({
 }: Props) {
   const [open, setOpen] = useState(false);
   const [genPrompt, setGenPrompt] = useState("");
-  const [genDuration, setGenDuration] = useState(30);
+  const [genDuration, setGenDuration] = useState(15);
   const [generating, setGenerating] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
@@ -122,9 +122,9 @@ export function MusicPanel({
                 <label className="whitespace-nowrap text-muted-foreground">Length</label>
                 <input
                   type="range"
-                  min={10}
-                  max={60}
-                  step={5}
+                  min={1}
+                  max={30}
+                  step={1}
                   value={genDuration}
                   onChange={(e) => setGenDuration(parseInt(e.target.value, 10))}
                   disabled={generating}

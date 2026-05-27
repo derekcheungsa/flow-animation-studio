@@ -3,7 +3,7 @@ import { z } from "zod";
 
 const InputSchema = z.object({
   prompt: z.string().min(2).max(500),
-  duration: z.number().int().min(5).max(60).default(30),
+  duration: z.number().int().min(1).max(30).default(10),
 });
 
 export type GenerateMusicResult =
@@ -20,10 +20,10 @@ export type GenerateMusicResult =
 //
 // Endpoint: POST https://noiz.ai/v1/text-to-sound
 // Auth: "Authorization: <api-key>" (raw key, no Bearer prefix)
-// Body: multipart/form-data with prompt, duration, output_format fields.
-// Response: assumed binary audio bytes (content-type audio/mpeg). If Noiz
-// instead returns a JSON envelope we'll detect and parse it; otherwise we
-// pass the raw bytes back as base64.
+// Body: multipart/form-data with prompt, duration (1–30s), output_format (mp3|wav)
+// Response: JSON { code, message, data: { file_url, gen_product_id, duration, prompt } }
+//   — file_url is a signed URL we then fetch to get the actual audio bytes.
+// Rate limit: 5 requests per 60 seconds. Pricing: $0.001/second.
 export const generateMusic = createServerFn({ method: "POST" })
   .inputValidator((input) => InputSchema.parse(input))
   .handler(async ({ data }): Promise<GenerateMusicResult> => {
@@ -38,60 +38,70 @@ export const generateMusic = createServerFn({ method: "POST" })
       form.append("duration", String(data.duration));
       form.append("output_format", "mp3");
 
-      const controller = new AbortController();
-      // Music generation can take a while — 2 minutes upper bound.
-      const timeoutId = setTimeout(() => controller.abort(), 120_000);
-      const res = await fetch("https://noiz.ai/v1/text-to-sound", {
+      const genController = new AbortController();
+      // Generation step is async on Noiz's side; give it 2 minutes upper bound.
+      const genTimer = setTimeout(() => genController.abort(), 120_000);
+      const genRes = await fetch("https://noiz.ai/v1/text-to-sound", {
         method: "POST",
-        signal: controller.signal,
+        signal: genController.signal,
         headers: { Authorization: apiKey },
         body: form,
       });
-      clearTimeout(timeoutId);
+      clearTimeout(genTimer);
 
-      if (!res.ok) {
-        const text = await res.text().catch(() => "");
+      if (!genRes.ok) {
+        const text = await genRes.text().catch(() => "");
+        const hint =
+          genRes.status === 401 ? "Check NOIZ_API_KEY." :
+          genRes.status === 402 ? "Insufficient credits on the Noiz account." :
+          genRes.status === 429 ? "Rate limit hit (5 req / 60s) — try again in a minute." :
+          "";
         return {
           ok: false,
-          error: `Noiz ${res.status}: ${text.slice(0, 300) || res.statusText}`,
+          error: `Noiz ${genRes.status}: ${hint || text.slice(0, 300) || genRes.statusText}`,
         };
       }
 
-      const contentType = (res.headers.get("content-type") ?? "").toLowerCase();
-      const buf = Buffer.from(await res.arrayBuffer());
+      const body = (await genRes.json()) as {
+        code?: number;
+        message?: string;
+        data?: { file_url?: string; gen_product_id?: string; duration?: number; prompt?: string };
+      };
+      if (body.code !== 0) {
+        return {
+          ok: false,
+          error: `Noiz error (code ${body.code}): ${body.message ?? "unknown"}`,
+        };
+      }
+      const fileUrl = body.data?.file_url;
+      if (!fileUrl) {
+        return { ok: false, error: "Noiz response missing file_url" };
+      }
+
+      // Download the generated audio from the signed URL.
+      const dlController = new AbortController();
+      const dlTimer = setTimeout(() => dlController.abort(), 60_000);
+      const audioRes = await fetch(fileUrl, { signal: dlController.signal });
+      clearTimeout(dlTimer);
+      if (!audioRes.ok) {
+        return {
+          ok: false,
+          error: `Couldn't download generated audio (${audioRes.status})`,
+        };
+      }
+      const buf = Buffer.from(await audioRes.arrayBuffer());
       if (buf.length === 0) {
-        return { ok: false, error: "Noiz returned no audio bytes" };
+        return { ok: false, error: "Generated audio file was empty" };
       }
 
-      // If Noiz wraps the audio in JSON we'll find a base64 field; otherwise
-      // it's raw audio bytes.
-      if (contentType.includes("application/json")) {
-        try {
-          const body = JSON.parse(buf.toString("utf8")) as Record<string, unknown>;
-          const base64 =
-            (typeof body.audio_base64 === "string" && body.audio_base64) ||
-            (typeof body.audio === "string" && body.audio) ||
-            (typeof body.data === "string" && body.data) ||
-            null;
-          if (base64) {
-            return {
-              ok: true,
-              audioBase64: base64,
-              mimeType: "audio/mpeg",
-              byteLength: Math.floor((base64.length * 3) / 4),
-            };
-          }
-          return { ok: false, error: "Noiz JSON response had no audio field" };
-        } catch (e) {
-          return {
-            ok: false,
-            error: `Couldn't parse Noiz JSON: ${(e as Error).message}`,
-          };
-        }
-      }
+      const contentType = (audioRes.headers.get("content-type") ?? "").toLowerCase();
+      const mimeType =
+        contentType.startsWith("audio/")
+          ? contentType
+          : fileUrl.toLowerCase().endsWith(".wav")
+          ? "audio/wav"
+          : "audio/mpeg";
 
-      // Default: binary audio body
-      const mimeType = contentType.startsWith("audio/") ? contentType : "audio/mpeg";
       return {
         ok: true,
         audioBase64: buf.toString("base64"),
