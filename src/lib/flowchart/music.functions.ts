@@ -81,10 +81,9 @@ export const generateMusic = createServerFn({ method: "POST" })
         };
       }
 
-      // Walk the response looking for a URL. The docs show data.file_url
-      // but field names can vary (url, audio_url, signed_url) or sit at the
-      // top level. Defensive extraction so a docs/impl mismatch doesn't kill
-      // us silently.
+      // Real response shape: { data: { results: [{ file_url, gen_product_id }] } }
+      // (the OpenAPI docs example shows a flatter data.file_url — outdated/wrong).
+      // Walk both shapes defensively in case the API ever changes again.
       const pickUrl = (v: unknown): string | null => {
         if (typeof v !== "object" || v === null) return null;
         const o = v as Record<string, unknown>;
@@ -94,7 +93,10 @@ export const generateMusic = createServerFn({ method: "POST" })
         }
         return null;
       };
-      const fileUrl = pickUrl(body.data) ?? pickUrl(body);
+      const data = body.data as Record<string, unknown> | undefined;
+      const results = data?.results;
+      const firstResult = Array.isArray(results) ? results[0] : null;
+      const fileUrl = pickUrl(firstResult) ?? pickUrl(data) ?? pickUrl(body);
       if (!fileUrl) {
         console.error("[generateMusic] Noiz response had no url:", rawText.slice(0, 600));
         return {
