@@ -93,10 +93,10 @@ export const generateMusic = createServerFn({ method: "POST" })
         }
         return null;
       };
-      const data = body.data as Record<string, unknown> | undefined;
-      const results = data?.results;
+      const responseData = body.data as Record<string, unknown> | undefined;
+      const results = responseData?.results;
       const firstResult = Array.isArray(results) ? results[0] : null;
-      const fileUrl = pickUrl(firstResult) ?? pickUrl(data) ?? pickUrl(body);
+      const fileUrl = pickUrl(firstResult) ?? pickUrl(responseData) ?? pickUrl(body);
       if (!fileUrl) {
         console.error("[generateMusic] Noiz response had no url:", rawText.slice(0, 600));
         return {
