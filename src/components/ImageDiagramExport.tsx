@@ -8,6 +8,8 @@ interface Props {
   disabled?: boolean;
   audioBlob?: Blob | null;
   audioDuration?: number | null;
+  musicBlob?: Blob | null;
+  musicVolume?: number;
 }
 
 type AspectKey = "16:9" | "9:16" | "1:1" | "source";
@@ -31,7 +33,7 @@ function blobToBase64(blob: Blob): Promise<string> {
   });
 }
 
-export function ImageDiagramExport({ canvasRef, fileName, disabled, audioBlob, audioDuration }: Props) {
+export function ImageDiagramExport({ canvasRef, fileName, disabled, audioBlob, audioDuration, musicBlob, musicVolume = 0.5 }: Props) {
   const [exporting, setExporting] = useState(false);
   const [aspect, setAspect] = useState<AspectKey>("16:9");
 
@@ -58,6 +60,7 @@ export function ImageDiagramExport({ canvasRef, fileName, disabled, audioBlob, a
       }
 
       const audioBase64 = audioBlob ? await blobToBase64(audioBlob) : null;
+      const musicBase64 = musicBlob ? await blobToBase64(musicBlob) : null;
       const fps = 24;
       // 2s tail padding guarantees the generated video is longer than the
       // audio FFmpeg will decode. The server probes the actual audio duration
@@ -75,6 +78,8 @@ export function ImageDiagramExport({ canvasRef, fileName, disabled, audioBlob, a
           settings: exportData.settings,
           audioBase64,
           audioDurationMs: audioDuration ? audioDuration * 1000 : null,
+          musicBase64,
+          musicVolume,
           width: outW,
           height: outH,
           fps,

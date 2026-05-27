@@ -12,6 +12,7 @@ import { AnimatedImageCanvas, type AnimatedImageCanvasHandle } from "@/component
 import { ImageDiagramExport } from "@/components/ImageDiagramExport";
 import { ScriptPanel } from "@/components/ScriptPanel";
 import { RevealAssignmentEditor } from "@/components/RevealAssignmentEditor";
+import { MusicPanel } from "@/components/MusicPanel";
 import { SAMPLE_CHART, getTemplate } from "@/lib/flowchart/templates";
 import type { Flowchart } from "@/lib/flowchart/types";
 import type { ImageExtractResult, ScriptTimeline } from "@/lib/flowchart/image-diagram";
@@ -62,6 +63,11 @@ function CreatePage() {
   // Natural pixel dimensions of the imported image — used to size the preview
   // wrapper to the image's aspect so there's no letterboxing whitespace.
   const [imageSize, setImageSize] = useState<{ w: number; h: number } | null>(null);
+  // Background music — plays under narration with auto-ducking.
+  const [musicBlob, setMusicBlob] = useState<Blob | null>(null);
+  const [musicUrl, setMusicUrl] = useState<string | null>(null);
+  const [musicName, setMusicName] = useState<string | null>(null);
+  const [musicVolume, setMusicVolume] = useState(0.5);
   const [voice, setVoice] = useState<VoiceSettings>(DEFAULT_SETTINGS);
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
   const [audioBlob, setAudioBlob] = useState<Blob | null>(null);
@@ -191,6 +197,8 @@ function CreatePage() {
                 disabled={!imageResult}
                 audioBlob={audioBlob}
                 audioDuration={audioDuration}
+                musicBlob={musicBlob}
+                musicVolume={musicVolume}
               />
             ) : (
               <FlowchartExport chart={chart} fileName={name} />
@@ -214,6 +222,8 @@ function CreatePage() {
                 onSpeedChange={setAnimSpeed}
                 scriptTimeline={scriptTimeline}
                 narrationAudioUrl={audioUrl}
+                musicUrl={musicUrl}
+                musicVolume={musicVolume}
               />
             ) : chart ? (
               <FlowchartCanvas chart={chart} loop className="w-full h-full" showControls animationKey={animKey} />
@@ -435,6 +445,23 @@ function CreatePage() {
               }}
             />
           )}
+          <MusicPanel
+            fileName={musicName}
+            volume={musicVolume}
+            onVolumeChange={setMusicVolume}
+            onFile={(blob, name) => {
+              if (musicUrl) URL.revokeObjectURL(musicUrl);
+              if (blob) {
+                setMusicBlob(blob);
+                setMusicUrl(URL.createObjectURL(blob));
+                setMusicName(name);
+              } else {
+                setMusicBlob(null);
+                setMusicUrl(null);
+                setMusicName(null);
+              }
+            }}
+          />
           <VoiceSettingsPanel settings={voice} onChange={setVoice} disabled={aligning} />
           <FlowchartChat
             onSubmit={runGenerate}
