@@ -62,20 +62,45 @@ export const generateMusic = createServerFn({ method: "POST" })
         };
       }
 
-      const body = (await genRes.json()) as {
-        code?: number;
-        message?: string;
-        data?: { file_url?: string; gen_product_id?: string; duration?: number; prompt?: string };
-      };
-      if (body.code !== 0) {
+      const rawText = await genRes.text();
+      let body: Record<string, unknown> = {};
+      try {
+        body = JSON.parse(rawText) as Record<string, unknown>;
+      } catch {
         return {
           ok: false,
-          error: `Noiz error (code ${body.code}): ${body.message ?? "unknown"}`,
+          error: `Noiz returned non-JSON: ${rawText.slice(0, 200)}`,
         };
       }
-      const fileUrl = body.data?.file_url;
+      // Some APIs use code===0 for success, others omit it entirely. Only
+      // bail on an explicit non-zero code.
+      if (typeof body.code === "number" && body.code !== 0) {
+        return {
+          ok: false,
+          error: `Noiz error (code ${body.code}): ${String(body.message ?? "unknown")}`,
+        };
+      }
+
+      // Walk the response looking for a URL. The docs show data.file_url
+      // but field names can vary (url, audio_url, signed_url) or sit at the
+      // top level. Defensive extraction so a docs/impl mismatch doesn't kill
+      // us silently.
+      const pickUrl = (v: unknown): string | null => {
+        if (typeof v !== "object" || v === null) return null;
+        const o = v as Record<string, unknown>;
+        for (const k of ["file_url", "url", "audio_url", "signed_url", "download_url"]) {
+          const candidate = o[k];
+          if (typeof candidate === "string" && candidate.startsWith("http")) return candidate;
+        }
+        return null;
+      };
+      const fileUrl = pickUrl(body.data) ?? pickUrl(body);
       if (!fileUrl) {
-        return { ok: false, error: "Noiz response missing file_url" };
+        console.error("[generateMusic] Noiz response had no url:", rawText.slice(0, 600));
+        return {
+          ok: false,
+          error: `Noiz response missing audio URL. Body: ${rawText.slice(0, 300)}`,
+        };
       }
 
       // Download the generated audio from the signed URL.
