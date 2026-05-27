@@ -315,6 +315,10 @@ function renderFrame(
     const rh = Math.max(0, rr.height * scale);
     const rr2 = rr.radius * scale;
     ctx.save();
+    // Glow shadow is only applied to the (18%-alpha) tint fill. If we leave
+    // it on for the outline draw, the outline at ~90% alpha casts a heavy
+    // shadow that visually covers nearby image text — looks like an opaque
+    // halo instead of a soft glow.
     if (glowBlur > 0) {
       ctx.shadowColor = style.glowColor;
       ctx.shadowBlur = glowBlur;
@@ -327,6 +331,9 @@ function renderFrame(
     ctx.beginPath();
     ctx.roundRect(rx, ry, rw, rh, rr2);
     ctx.fill();
+    // Disable shadow before the outline so the stroke doesn't glow.
+    ctx.shadowBlur = 0;
+    ctx.shadowColor = "rgba(0,0,0,0)";
     // outline
     ctx.globalAlpha = 0.3 + rr.alpha * 0.6;
     ctx.strokeStyle = style.outlineColor;

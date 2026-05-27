@@ -750,11 +750,10 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
           if (!revealRect) return null;
 
           return (
-            <g
-              key={`halo-${n.id}`}
-              filter={highlightStyle.glowEnabled ? `url(#halo-glow-${clipPrefix})` : undefined}
-            >
-              {/* colored tint fill so the highlight is visible on any background */}
+            <g key={`halo-${n.id}`}>
+              {/* colored tint fill so the highlight is visible on any
+                  background; glow filter is applied here only so the
+                  outline doesn't cast a heavy shadow over nearby text. */}
               <rect
                 x={revealRect.x}
                 y={revealRect.y}
@@ -764,6 +763,7 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
                 ry={revealRect.radius}
                 fill={highlightStyle.haloColor}
                 fillOpacity={revealRect.alpha * 0.18}
+                filter={highlightStyle.glowEnabled ? `url(#halo-glow-${clipPrefix})` : undefined}
               />
               <rect
                 x={revealRect.x}
