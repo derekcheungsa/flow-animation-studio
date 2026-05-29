@@ -65,8 +65,6 @@ interface Props {
   onSpeedChange?: (s: number) => void;
   scriptTimeline?: ScriptTimeline | null;
   narrationAudioUrl?: string | null;
-  musicUrl?: string | null;
-  musicVolume?: number;
 }
 
 
@@ -215,8 +213,6 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
   onSpeedChange,
   scriptTimeline,
   narrationAudioUrl,
-  musicUrl,
-  musicVolume = 0.5,
 }, ref) {
 
   const [imgSize, setImgSize] = useState<{ w: number; h: number } | null>(null);
@@ -448,43 +444,6 @@ export const AnimatedImageCanvas = forwardRef<AnimatedImageCanvasHandle, Props>(
     if (!playing) { a.pause(); return; }
     if (a.paused) { void a.play().catch(() => {}); }
   }, [playing, speed, narrationAudioUrl]);
-
-  // Background music — loop, auto-duck while narrator speaks
-  const musicElRef = useRef<HTMLAudioElement | null>(null);
-  useEffect(() => {
-    if (!musicUrl) {
-      if (musicElRef.current) { musicElRef.current.pause(); musicElRef.current = null; }
-      return;
-    }
-    const m = new Audio(musicUrl);
-    m.loop = true;
-    m.preload = "auto";
-    m.volume = 0;
-    musicElRef.current = m;
-    return () => { m.pause(); musicElRef.current = null; };
-  }, [musicUrl]);
-  useEffect(() => {
-    const m = musicElRef.current;
-    if (!m) return;
-    if (!playing) { m.pause(); return; }
-    if (m.paused) { void m.play().catch(() => {}); }
-  }, [playing, musicUrl]);
-
-  // Music volume modulated per RAF based on whether we're inside an active
-  // narration segment. Ducks to 30% of master while narrator speaks, full
-  // volume between sentences and during the outro tail. Smooth lerp avoids
-  // pops at segment boundaries.
-  useEffect(() => {
-    if (!musicElRef.current) return;
-    const m = musicElRef.current;
-    const ms = seconds * 1000;
-    const inSegment = scriptTimeline?.segments.some(
-      (s) => ms >= s.startMs && ms < s.endMs,
-    );
-    const target = inSegment ? musicVolume * 0.3 : musicVolume;
-    // Lerp by 25% per frame toward target so transitions feel natural.
-    m.volume = m.volume + (target - m.volume) * 0.25;
-  }, [seconds, scriptTimeline, musicVolume]);
 
   const aspect = imgSize ? imgSize.h / imgSize.w : 0.6;
   const vbW = VB;

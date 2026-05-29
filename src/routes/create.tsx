@@ -12,13 +12,11 @@ import { AnimatedImageCanvas, type AnimatedImageCanvasHandle } from "@/component
 import { ImageDiagramExport } from "@/components/ImageDiagramExport";
 import { ScriptPanel } from "@/components/ScriptPanel";
 import { RevealAssignmentEditor } from "@/components/RevealAssignmentEditor";
-import { MusicPanel } from "@/components/MusicPanel";
 import { SAMPLE_CHART, getTemplate } from "@/lib/flowchart/templates";
 import type { Flowchart } from "@/lib/flowchart/types";
 import type { ImageExtractResult, ScriptTimeline } from "@/lib/flowchart/image-diagram";
 import { generateFlowchart, editImageDiagram, alignScriptToDiagram } from "@/lib/flowchart/ai.functions";
 import { synthesizeNarration } from "@/lib/flowchart/tts.functions";
-import { generateMusic } from "@/lib/flowchart/music.functions";
 import { buildSentenceTimings } from "@/lib/flowchart/sentence-timings";
 import { saveProject, getProject } from "@/lib/flowchart/projects.functions";
 import { DEFAULT_SETTINGS, type VoiceSettings } from "@/types/voiceover";
@@ -43,7 +41,6 @@ function CreatePage() {
   const editImage = useServerFn(editImageDiagram);
   const alignScript = useServerFn(alignScriptToDiagram);
   const synthesize = useServerFn(synthesizeNarration);
-  const genMusic = useServerFn(generateMusic);
   const save = useServerFn(saveProject);
   const load = useServerFn(getProject);
 
@@ -65,11 +62,6 @@ function CreatePage() {
   // Natural pixel dimensions of the imported image — used to size the preview
   // wrapper to the image's aspect so there's no letterboxing whitespace.
   const [imageSize, setImageSize] = useState<{ w: number; h: number } | null>(null);
-  // Background music — plays under narration with auto-ducking.
-  const [musicBlob, setMusicBlob] = useState<Blob | null>(null);
-  const [musicUrl, setMusicUrl] = useState<string | null>(null);
-  const [musicName, setMusicName] = useState<string | null>(null);
-  const [musicVolume, setMusicVolume] = useState(0.5);
   const [voice, setVoice] = useState<VoiceSettings>(DEFAULT_SETTINGS);
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
   const [audioBlob, setAudioBlob] = useState<Blob | null>(null);
@@ -199,8 +191,6 @@ function CreatePage() {
                 disabled={!imageResult}
                 audioBlob={audioBlob}
                 audioDuration={audioDuration}
-                musicBlob={musicBlob}
-                musicVolume={musicVolume}
               />
             ) : (
               <FlowchartExport chart={chart} fileName={name} />
@@ -224,8 +214,6 @@ function CreatePage() {
                 onSpeedChange={setAnimSpeed}
                 scriptTimeline={scriptTimeline}
                 narrationAudioUrl={audioUrl}
-                musicUrl={musicUrl}
-                musicVolume={musicVolume}
               />
             ) : chart ? (
               <FlowchartCanvas chart={chart} loop className="w-full h-full" showControls animationKey={animKey} />
@@ -447,39 +435,6 @@ function CreatePage() {
               }}
             />
           )}
-          <MusicPanel
-            fileName={musicName}
-            url={musicUrl}
-            volume={musicVolume}
-            onVolumeChange={setMusicVolume}
-            onFile={(blob, name) => {
-              if (musicUrl) URL.revokeObjectURL(musicUrl);
-              if (blob) {
-                setMusicBlob(blob);
-                setMusicUrl(URL.createObjectURL(blob));
-                setMusicName(name);
-              } else {
-                setMusicBlob(null);
-                setMusicUrl(null);
-                setMusicName(null);
-              }
-            }}
-            onGenerate={async (prompt, duration) => {
-              const res = await genMusic({ data: { prompt, duration } });
-              if (!res.ok) {
-                toast.error(res.error);
-                return;
-              }
-              const bin = Uint8Array.from(atob(res.audioBase64), (c) => c.charCodeAt(0));
-              const blob = new Blob([bin], { type: res.mimeType });
-              if (musicUrl) URL.revokeObjectURL(musicUrl);
-              setMusicBlob(blob);
-              setMusicUrl(URL.createObjectURL(blob));
-              const trimmed = prompt.length > 40 ? `${prompt.slice(0, 40)}…` : prompt;
-              setMusicName(`Generated · ${trimmed}`);
-              toast.success(`Generated ${duration}s of music`);
-            }}
-          />
           <VoiceSettingsPanel settings={voice} onChange={setVoice} disabled={aligning} />
           <FlowchartChat
             onSubmit={runGenerate}

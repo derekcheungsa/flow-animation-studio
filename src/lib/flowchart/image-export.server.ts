@@ -32,8 +32,6 @@ export interface ImageExportRequest {
   settings: AnimationSettings;
   audioBase64?: string | null;
   audioDurationMs?: number | null;
-  musicBase64?: string | null;
-  musicVolume?: number;
   width: number;
   height: number;
   fps: number;
@@ -463,71 +461,10 @@ async function muxAudioWithDuration(
   });
 }
 
-// Mux video + (optional) narration + looped music with automatic ducking.
-// When narrationPath is null the music plays at constant volume. When music
-// is shorter than the cut length it is looped via -stream_loop -1.
-async function muxWithMusic(args: {
-  videoPath: string;
-  narrationPath: string | null;
-  musicPath: string;
-  musicVolume: number;
-  cutSecs: number;
-  outputPath: string;
-}): Promise<void> {
-  const { videoPath, narrationPath, musicPath, musicVolume, cutSecs, outputPath } = args;
-  const v = Math.max(0, Math.min(1, musicVolume));
-
-  // Inputs: [0]=video, [1]=narration (optional), [2 or 1]=music (loops)
-  const inputs: string[] = ["-i", videoPath];
-  if (narrationPath) inputs.push("-i", narrationPath);
-  inputs.push("-stream_loop", "-1", "-i", musicPath);
-
-  const musicIdx = narrationPath ? 2 : 1;
-  let filterComplex: string;
-  let audioOutLabel: string;
-  if (narrationPath) {
-    // sidechaincompress automatically lowers music whenever narration is loud.
-    // Then we mix narration on top. duration=longest keeps music going through
-    // the cinematic outro tail; -t cuts at cutSecs.
-    filterComplex =
-      `[${musicIdx}:a]volume=${v}[mv];` +
-      `[mv][1:a]sidechaincompress=threshold=0.05:ratio=8:attack=20:release=300:level_sc=1[ducked];` +
-      `[1:a][ducked]amix=inputs=2:duration=longest:dropout_transition=0[mixed]`;
-    audioOutLabel = "[mixed]";
-  } else {
-    filterComplex = `[${musicIdx}:a]volume=${v}[mixed]`;
-    audioOutLabel = "[mixed]";
-  }
-
-  const muxArgs = [
-    ...inputs,
-    "-filter_complex", filterComplex,
-    "-map", "0:v:0", "-map", audioOutLabel,
-    "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
-    ...(cutSecs > 0 ? ["-t", String(cutSecs)] : []),
-    "-y", outputPath,
-  ];
-
-  const stderrChunks: Buffer[] = [];
-  await new Promise<void>((resolve, reject) => {
-    const ff = spawn("ffmpeg", muxArgs);
-    ff.stderr.on("data", (c: Buffer) => stderrChunks.push(c));
-    ff.on("error", reject);
-    ff.on("close", (code) => {
-      if (code !== 0) {
-        const stderr = Buffer.concat(stderrChunks).toString().slice(-500);
-        reject(new Error(`mux+music ffmpeg exited ${code}: ${stderr}`));
-      } else {
-        resolve();
-      }
-    });
-  });
-}
-
 // ─── Main export entry point ──────────────────────────────────────────────────
 
 export async function renderImageVideoToBuffer(req: ImageExportRequest): Promise<Buffer> {
-  const { imageDataUrl, diagram, scriptTimeline, settings, audioBase64, musicBase64, musicVolume, width, height, fps, holdMs } = req;
+  const { imageDataUrl, diagram, scriptTimeline, settings, audioBase64, width, height, fps, holdMs } = req;
 
   // Decode image
   const base64Data = imageDataUrl.split(",")[1] ?? imageDataUrl;
@@ -545,7 +482,6 @@ export async function renderImageVideoToBuffer(req: ImageExportRequest): Promise
 
   const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
   const audioPath = join(tmpdir(), `audio-${id}.mp3`);
-  const musicPath = join(tmpdir(), `music-${id}.audio`);
   const videoPath = join(tmpdir(), `video-${id}.mp4`);
   const finalPath = join(tmpdir(), `final-${id}.mp4`);
 
@@ -562,11 +498,6 @@ export async function renderImageVideoToBuffer(req: ImageExportRequest): Promise
     hasAudio = true;
     const probedSecs = await probeAudioDuration(audioPath);
     if (probedSecs > 0) probedAudioMs = probedSecs * 1000;
-  }
-  let hasMusic = false;
-  if (musicBase64) {
-    await writeFile(musicPath, Buffer.from(musicBase64, "base64"));
-    hasMusic = true;
   }
 
   const { nodeWindows, edgeWindows, duration } = computeTimeline(diagram, scriptTimeline, settings);
@@ -596,24 +527,13 @@ export async function renderImageVideoToBuffer(req: ImageExportRequest): Promise
 
     await encodeVideoToFile(generateFrames, width, height, fps, videoPath);
 
-    if (hasAudio || hasMusic) {
+    if (hasAudio) {
       // Cut at whichever is longer: the audio or the animation. When a
       // sentence is packed with reveals they spill past segment end (and may
       // run past audio end), and we want those trailing reveals to survive in
       // the exported video instead of being chopped at audio end.
       const cutSecs = Math.max(probedAudioMs / 1000, duration);
-      if (hasMusic) {
-        await muxWithMusic({
-          videoPath,
-          narrationPath: hasAudio ? audioPath : null,
-          musicPath,
-          musicVolume: musicVolume ?? 0.5,
-          cutSecs,
-          outputPath: finalPath,
-        });
-      } else {
-        await muxAudioWithDuration(videoPath, audioPath, cutSecs, finalPath);
-      }
+      await muxAudioWithDuration(videoPath, audioPath, cutSecs, finalPath);
       return await readFile(finalPath);
     }
 
@@ -621,7 +541,6 @@ export async function renderImageVideoToBuffer(req: ImageExportRequest): Promise
   } finally {
     await Promise.allSettled([
       unlink(audioPath).catch(() => {}),
-      unlink(musicPath).catch(() => {}),
       unlink(videoPath).catch(() => {}),
       unlink(finalPath).catch(() => {}),
     ]);
