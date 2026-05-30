@@ -59,8 +59,8 @@ function ProjectsPage() {
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {rows.map((p) => (
-              <div key={p.id} className="bg-card ring-1 ring-black/5 rounded-xl p-4 space-y-3">
-                <Link to="/create" search={{ id: p.id }} className="block aspect-[4/3] bg-zinc-50 rounded-md overflow-hidden p-2">
+              <div key={p.id} className="bg-card ring-1 ring-border rounded-xl p-4 space-y-3">
+                <Link to="/create" search={{ id: p.id }} className="block aspect-[4/3] bg-surface rounded-md overflow-hidden p-2">
                   <FlowchartCanvas chart={p.chart_json} loop className="w-full h-full" animationKey={p.id} />
                 </Link>
                 <div className="flex items-center justify-between">

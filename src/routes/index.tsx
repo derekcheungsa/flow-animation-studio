@@ -39,7 +39,7 @@ function Index() {
               Describe a process or system in natural language. We generate a refined, path-traced animation ready for production or export.
             </p>
 
-            <form onSubmit={submit} className="w-full max-w-2xl bg-card ring-1 ring-black/5 rounded-xl p-2 flex items-center gap-2 mb-20 focus-within:ring-zinc-950/20 transition-shadow">
+            <form onSubmit={submit} className="w-full max-w-2xl bg-card ring-1 ring-border rounded-xl p-2 flex items-center gap-2 mb-20 focus-within:ring-ring transition-shadow">
               <div className="pl-3 shrink-0">
                 <svg className="size-4 text-zinc-400" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
                   <path strokeLinecap="round" strokeLinejoin="round" d="M9.813 15.904 9 18.75l-.813-2.846a4.5 4.5 0 0 0-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 0 0 3.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 0 0 3.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 0 0-3.09 3.09Z" />
@@ -57,7 +57,7 @@ function Index() {
               </button>
             </form>
 
-            <div className="w-full aspect-[21/9] bg-zinc-100/50 rounded-2xl ring-1 ring-black/5 relative overflow-hidden p-6">
+            <div className="w-full aspect-[21/9] bg-surface rounded-2xl ring-1 ring-border relative overflow-hidden p-6">
               <FlowchartCanvas chart={SAMPLE_CHART} loop className="w-full h-full" />
             </div>
           </div>
@@ -65,7 +65,7 @@ function Index() {
       </section>
 
       {/* Template Gallery */}
-      <section id="templates" className="py-24 bg-zinc-50 border-y border-zinc-950/5 scroll-mt-20">
+      <section id="templates" className="py-24 bg-surface border-y border-border scroll-mt-20">
         <div className="max-w-7xl mx-auto px-6">
           <h2 className="text-2xl font-semibold mb-12 tracking-tight">Ready to use templates</h2>
           <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
@@ -74,9 +74,9 @@ function Index() {
                 key={t.slug}
                 to="/templates/$slug"
                 params={{ slug: t.slug }}
-                className="group bg-card p-4 rounded-xl ring-1 ring-black/5 space-y-4 hover:ring-zinc-950/20 transition"
+                className="group bg-card p-4 rounded-xl ring-1 ring-border space-y-4 hover:ring-ring transition"
               >
-                <div className="w-full aspect-[4/3] bg-zinc-100 outline-1 -outline-offset-1 outline-black/5 rounded-md overflow-hidden p-2">
+                <div className="w-full aspect-[4/3] bg-surface outline-1 -outline-offset-1 outline-border rounded-md overflow-hidden p-2">
                   <FlowchartCanvas chart={t.chart} loop className="w-full h-full" animationKey={t.slug} />
                 </div>
                 <div className="flex items-center justify-between">
@@ -99,7 +99,7 @@ function Index() {
               { n: "03", t: "Export to MP4", d: "Render a high-fidelity video ready for YouTube, presentations, or docs." },
             ].map((s) => (
               <div key={s.n} className="space-y-4">
-                <div className="size-8 rounded-md bg-zinc-100 flex items-center justify-center text-sm font-medium">{s.n}</div>
+                <div className="size-8 rounded-md bg-muted flex items-center justify-center text-sm font-medium">{s.n}</div>
                 <h3 className="text-lg font-semibold">{s.t}</h3>
                 <p className="text-muted-foreground text-sm leading-relaxed text-pretty">{s.d}</p>
               </div>

@@ -197,7 +197,7 @@ function CreatePage() {
             )}
           </div>
           <div
-            className={`bg-zinc-50 ring-1 ring-black/5 rounded-2xl p-2 flex items-center justify-center ${
+            className={`bg-surface ring-1 ring-border rounded-2xl p-2 flex items-center justify-center ${
               imageResult || chart ? "flex-1 max-h-[60vh] min-h-[280px]" : "min-h-[280px]"
             }`}
           >
